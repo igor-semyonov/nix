@@ -104,6 +104,7 @@
         nvidia = true;
         cuda = true;
         faceRecognition.enable = true;
+        detector.yolov9 = true;
         mqtt = {
           enable = true;
           host = "10.10.50.10";

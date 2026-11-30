@@ -79,6 +79,42 @@
         The first switch must pass the cache on the command line, since the
         daemon does not trust it yet'';
 
+      detector = {
+        yolov9 = lib.mkEnableOption ''
+          the onnx detector with a YOLOv9 COCO-80 model, on the GPU when
+          {option}`igix.frigate.cuda` is set, instead of the CPU TFLite model'';
+
+        variant = lib.mkOption {
+          type = lib.types.enum ["t" "s" "m"];
+          default = "s";
+          description = "YOLOv9 variant: tiny, small or medium.";
+        };
+
+        size = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 320;
+          description = ''
+            Square model input. Frigate zooms into motion regions before
+            detecting, so 320 beats 640 except for many objects spread wide.
+          '';
+        };
+
+        model = lib.mkOption {
+          type = lib.types.path;
+          default = let
+            onnx = pkgsNoCuda.callPackage ./_frigate-yolov9.nix {
+              inherit (cfg.detector) variant;
+              imgSize = cfg.detector.size;
+            };
+          in "${onnx}/yolov9-${cfg.detector.variant}-${toString cfg.detector.size}.onnx";
+          defaultText = lib.literalMD "YOLOv9 exported to ONNX at build time from the upstream weights";
+          description = ''
+            ONNX model file. The default export runs on the CPU against a
+            cudaSupport = false nixpkgs, so torch comes from cache.nixos.org.
+          '';
+        };
+      };
+
       faceRecognition = {
         enable = lib.mkEnableOption "face recognition on tracked people";
 
@@ -350,9 +386,25 @@
             }
             else {enabled = false;};
 
-          detectors.cpu = {
-            type = "cpu";
-            num_threads = 3;
+          detectors =
+            if cfg.detector.yolov9
+            then {onnx.type = "onnx";}
+            else {
+              cpu = {
+                type = "cpu";
+                num_threads = 3;
+              };
+            };
+
+          model = lib.mkIf cfg.detector.yolov9 {
+            model_type = "yolo-generic";
+            path = toString cfg.detector.model;
+            width = cfg.detector.size;
+            height = cfg.detector.size;
+            input_tensor = "nchw";
+            input_dtype = "float";
+            # The Docker image's /labelmap is absent from the Nix package.
+            labelmap_path = "${cfg.package.src}/docker/main/rootfs/labelmap/coco-80.txt";
           };
 
           # Explicit rather than "auto", which asks go2rtc at startup and so
