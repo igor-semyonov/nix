@@ -97,6 +97,10 @@
         sopsFile = "${inputs.sops-secrets}/boxy.yaml";
         restartUnits = ["frigate.service"];
       };
+      sops.secrets.frigate-rtsp-password = {
+        sopsFile = "${inputs.sops-secrets}/boxy.yaml";
+        restartUnits = ["go2rtc.service"];
+      };
       igix.frigate = {
         enable = true;
         recordingsDir = "/mnt/8tb/@cameras/recordings";
@@ -109,6 +113,10 @@
           enable = true;
           host = "10.10.50.10";
           passwordFile = config.sops.secrets.frigate-mqtt-password.path;
+        };
+        restream = {
+          enable = true;
+          passwordFile = config.sops.secrets.frigate-rtsp-password.path;
         };
         # RLC-810WA. Main is 4K H.265 only; H.264 tops out at 1440p.
         cameras.cam12 = {

@@ -50,7 +50,7 @@
     };
   in {
     options.igix.frigate = {
-      enable = lib.mkEnableOption "Frigate NVR behind a loopback-only go2rtc restream";
+      enable = lib.mkEnableOption "Frigate NVR behind a go2rtc restream";
 
       package = lib.mkOption {
         type = lib.types.package;
@@ -188,6 +188,26 @@
         '';
       };
 
+      restream = {
+        enable = lib.mkEnableOption ''
+          go2rtc's RTSP restream (TCP 8554) on {option}`igix.frigate.firewallInterfaces`,
+          behind a password, so Home Assistant can stream the cameras live'';
+
+        user = lib.mkOption {
+          type = lib.types.singleLineStr;
+          default = "homeassistant";
+          description = "RTSP username.";
+        };
+
+        passwordFile = lib.mkOption {
+          type = lib.types.path;
+          description = ''
+            File holding the RTSP password. Loopback clients (Frigate itself)
+            skip go2rtc's RTSP auth, so only remote clients need it.
+          '';
+        };
+      };
+
       mqtt = {
         enable = lib.mkEnableOption "publishing events to an MQTT broker (Home Assistant)";
 
@@ -319,16 +339,24 @@
       };
 
       networking.firewall.interfaces = lib.genAttrs cfg.firewallInterfaces (_: {
-        allowedTCPPorts = [80];
+        allowedTCPPorts = [80] ++ lib.optional cfg.restream.enable 8554;
       });
 
       services.go2rtc = {
         enable = true;
         settings = {
-          # Both default to every interface with no authentication, which would
+          # All three default to every interface with no authentication, which would
           # hand the camera feed to anyone who can reach this host.
           api.listen = "127.0.0.1:1984";
-          rtsp.listen = "127.0.0.1:8554";
+          rtsp =
+            if cfg.restream.enable
+            then {
+              # All addresses; the firewall limits it to firewallInterfaces.
+              listen = ":8554";
+              username = cfg.restream.user;
+              password = "\${rtsp_restream_password}";
+            }
+            else {listen = "127.0.0.1:8554";};
           webrtc.listen = "127.0.0.1:8555";
           streams = lib.concatMapAttrs (name: cam: let
             # go2rtc resolves ${...} from $CREDENTIALS_DIRECTORY and masks the
@@ -349,7 +377,8 @@
       };
 
       systemd.services.go2rtc.serviceConfig.LoadCredential =
-        lib.mapAttrsToList (name: cam: "${name}_password:${cam.passwordFile}") cfg.cameras;
+        lib.mapAttrsToList (name: cam: "${name}_password:${cam.passwordFile}") cfg.cameras
+        ++ lib.optional cfg.restream.enable "rtsp_restream_password:${cfg.restream.passwordFile}";
 
       systemd.services.frigate = {
         wants = ["go2rtc.service"];
