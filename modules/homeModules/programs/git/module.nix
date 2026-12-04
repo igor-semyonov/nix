@@ -105,7 +105,7 @@
                 };
                 signing = {
                   key = config.userConfig.gitKey;
-                  signByDefault = true;
+                  signByDefault = config.userConfig.gitKey != null;
                 };
                 lfs.enable = true;
               };

@@ -163,7 +163,6 @@
             packages = with pkgs; [
               pass
               dropbox
-              python313
               unzip
               ripgrep
               wl-clipboard
@@ -178,6 +177,7 @@
                   userConfig = {
                     name = name;
                     fullName = fullName;
+                    email = "${name}@${hostname}";
                   };
                   home.stateVersion = homeStateVersion.${hostname};
                 }
@@ -188,6 +188,9 @@
                 starship
                 bat
                 fastfetch
+                tmux
+                nvim-starter
+                programming-starter
               ]
               ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
                 # kde
@@ -232,8 +235,9 @@
           description = "User email address";
         };
         gitKey = lib.mkOption {
-          type = lib.types.singleLineStr;
-          description = "GPG key id for git signing.";
+          type = lib.types.nullOr lib.types.singleLineStr;
+          default = null;
+          description = "GPG key id for git signing. Commits are unsigned when null.";
         };
       };
     };
