@@ -41,6 +41,16 @@ billy-test:
 billy-build:
     just build billy
 
+leto:
+    just switch-remote leto root@leto.internal
+
+# build and test leto
+leto-test:
+    just test-remote leto root@leto.internal
+
+leto-build:
+    just build leto
+
 clean:
     nix-collect-garbage -d
 
