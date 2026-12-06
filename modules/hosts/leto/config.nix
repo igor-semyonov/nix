@@ -80,17 +80,21 @@
             };
           };
           thermald.enable = true;
-          mbpfan = {
-            enable = true;
-            settings = {
-              general = {
-                polling_interval = 1;
-                low_temp = 55;
-                high_temp = 80;
-                max_temp = 85;
-              };
-            };
-          };
+          # mbpfan 2.4.0 looks for fan controls in applesmc.768/, which kernel 7.3
+          # moved to applesmc.768/hwmon/hwmonN/; the SMC drives the fans meanwhile.
+          # nixos-hardware's apple profile enables it by default, hence the explicit false.
+          mbpfan.enable = false;
+          # mbpfan = {
+          #   enable = true;
+          #   settings = {
+          #     general = {
+          #       polling_interval = 1;
+          #       low_temp = 55;
+          #       high_temp = 80;
+          #       max_temp = 85;
+          #     };
+          #   };
+          # };
         };
 
         # Enable PowerTop auto-tuning on boot
