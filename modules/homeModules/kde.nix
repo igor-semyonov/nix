@@ -37,7 +37,7 @@
       inputs.plasma-manager.homeModules.plasma-manager
       self.homeModules.wallpaper
       self.homeModules.anyrun
-      self.homeModules.tofi
+      self.homeModules.plasma-launchers
     ];
 
     home = {
@@ -87,20 +87,10 @@
           key = "Ctrl+Meta+Esc";
           command = "zoom-to-factor";
         };
-        launch-alacritty = {
-          name = "Launch Alacritty";
-          key = "Meta+T";
-          command = "alacritty";
-        };
         launch-anyrun = {
           name = "Launch Anyrun";
           key = "Meta+Space";
           command = "anyrun";
-        };
-        launch-tofi-drun = {
-          name = "Launch Tofi";
-          key = "Ctrl+Space";
-          command = "tofi-drun --drun-launch=true";
         };
         # launch-brave = {
         #   name = "Launch Brave";

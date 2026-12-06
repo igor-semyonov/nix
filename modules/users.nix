@@ -195,6 +195,7 @@
                 # gtk
                 # xdg
                 # easyeffects
+                plasma-launchers
                 flatpak
                 {
                   igix.flatpak.packages = [
