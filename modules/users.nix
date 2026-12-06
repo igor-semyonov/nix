@@ -8,18 +8,13 @@
       igor = let
         name = "igor";
         fullName = "igor Semyonov";
-        email = hostname:
-          if hostname == "tavore"
-          then "igor.semyonov.civ@army.mil"
-          else "igor@semyonov.xyz";
+        email = _hostname: "igor@semyonov.xyz";
         gitKeys = {
           boxy = "C2E5A3AAF5F754F0";
-          tavore = "021B681D5415F152";
           leto = "EA59146CF56DCC27";
         };
         homeStateVersion = {
           boxy = "25.05";
-          tavore = "25.05";
           leto = "25.11";
         };
       in

@@ -13,10 +13,6 @@
           hostname = "boxy";
           user = "igor";
         };
-        "tav" = {
-          hostname = "tavore";
-          user = "igor";
-        };
         "let" = {
           hostname = "leto";
           user = "igor";
