@@ -1021,11 +1021,11 @@
     "sops-secrets": {
       "flake": false,
       "locked": {
-        "lastModified": 1795320803,
-        "narHash": "sha256-1b14OOFdwCYq0CLSXu9VrP6Ip7tkzXwwu3hZyQEJIM0=",
+        "lastModified": 1796533236,
+        "narHash": "sha256-4Du0gqttvfbv8GVYnxd+h0iSTRlPQKxYyWF6mjk5nS0=",
         "ref": "refs/heads/main",
-        "rev": "66e70d3360fc2a4fbf9e8e840b8a0e8ced235bfd",
-        "revCount": 13,
+        "rev": "1ec49b10868db9cef38ef390b39e6927f7c9669e",
+        "revCount": 19,
         "type": "git",
         "url": "ssh://git@github.com/igor-semyonov/nix-secrets.git"
       },

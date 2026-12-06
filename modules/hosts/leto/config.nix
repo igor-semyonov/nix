@@ -8,6 +8,9 @@
   hostname = "leto";
   system = "x86_64-linux";
   includedUsers = ["igor" "kaladin"];
+  sshKeys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH5gmBdZsP86dXIL7P/Wb+mBtXO/1xqqKMNKKqLr8SJZ igor@boxy"
+  ];
   groups = {};
   nixosHomeManagerModule = true;
   homeModules = [
@@ -16,11 +19,16 @@
   nixosModules = with self.nixosModules; [
     common-desktop
     secrets
+    leto-disks
     wifi
     {
       igix.wifi = {
         enable = true;
-        key-mgmt = "wpa-psk";
+        networks.UFP-40-Kids = {
+          ssid = "UFP-40-Kids";
+          pskSecret = "wifi-ufp-40-kids";
+          key-mgmt = "wpa-psk";
+        };
       };
     }
 
@@ -102,6 +110,7 @@
     kde
 
     programs-prism-launcher
+    programs-steam
 
     uxplay
     u2f
@@ -131,14 +140,48 @@
     # inputs.hardware.nixosModules.common-gpu-amd-southern-islands
     # inputs.hardware.nixosModules.common-pc-ssd
     (
-      {...}: {
+      {config, ...}: {
+        sops.secrets = {
+          # leto-wg-privkey = {};
+          kaladin-pw.neededForUsers = true;
+        };
+        users.users = {
+          igor = {
+            hashedPasswordFile = config.sops.secrets.igor-pw.path;
+            openssh.authorizedKeys.keys = sshKeys;
+          };
+          kaladin = {
+            hashedPasswordFile = config.sops.secrets.kaladin-pw.path;
+            openssh.authorizedKeys.keys = sshKeys;
+          };
+          root.openssh.authorizedKeys.keys = sshKeys;
+        };
+        security.sudo.extraRules = [
+          {
+            users = ["igor"];
+            commands = [
+              {
+                command = "ALL";
+                options = ["NOPASSWD"];
+              }
+            ];
+          }
+        ];
+
         nix.settings = {
-          download-buffer-size = 12 * 1024 * 1024 * 1024;
+          download-buffer-size = 8 * 1024 * 1024 * 1024;
           cores = 8;
           max-jobs = 8;
         };
+        nix.gc = {
+          automatic = true;
+          dates = "weekly";
+          options = "--delete-older-than 14d";
+        };
 
         nix.settings.trusted-users = ["igor"];
+        # common restricts the daemon to @wheel; kaladin needs it for home-manager activation.
+        nix.settings.allowed-users = ["kaladin"];
 
         boot = {
           kernelParams = [
@@ -152,11 +195,6 @@
             options brcmfmac roamoff=1
           '';
           plymouth.enable = lib.mkForce true;
-          initrd = {
-            luks.devices =
-              lib.genAttrs ["crypt-root" "crypt-swap"]
-              (_: {crypttabExtraOpts = ["fido2-device=auto"];});
-          };
           loader = {
             efi = {
               canTouchEfiVariables = true;
@@ -165,7 +203,7 @@
             timeout = 5;
             systemd-boot = {
               enable = true;
-              configurationLimit = 10;
+              configurationLimit = 6;
             };
           };
         };
@@ -210,30 +248,39 @@
           };
         };
 
-        networking = {
-          wg-quick = {
-            interfaces = {
-              fidler = {
-                autostart = true;
-                address = ["10.0.0.11/32"];
-                listenPort = 51820;
-                privateKeyFile = "/etc/wireguard/privatekey";
-                # postUp = "wg set %i private-key /etc/wireguard/privatekey";
-                peers = [
-                  {
-                    publicKey = "yPTvlsTZnzAxfn2GxrvSQX5/ymcsSFqSLtHiJ7zJITc=";
-                    allowedIPs = [
-                      "10.0.0.0/24"
-                      "192.168.50.0/24"
-                    ];
-                    endpoint = "nalgor.net:41883";
-                    persistentKeepalive = 25;
-                  }
-                ];
-              };
-            };
-          };
-        };
+        # # common-desktop disables NetworkManager-wait-online, so this starts
+        # # before WiFi is up and the endpoint fails to resolve; retry instead.
+        # systemd.services.wg-quick-fidler = {
+        #   serviceConfig = {
+        #     Restart = "on-failure";
+        #     RestartSec = 5;
+        #   };
+        #   unitConfig.StartLimitIntervalSec = 0;
+        # };
+
+        # networking = {
+        #   wg-quick = {
+        #     interfaces = {
+        #       fidler = {
+        #         autostart = true;
+        #         address = ["10.0.0.11/32"];
+        #         listenPort = 51820;
+        #         privateKeyFile = config.sops.secrets.leto-wg-privkey.path;
+        #         peers = [
+        #           {
+        #             publicKey = "yPTvlsTZnzAxfn2GxrvSQX5/ymcsSFqSLtHiJ7zJITc=";
+        #             allowedIPs = [
+        #               "10.0.0.0/24"
+        #               "192.168.50.0/24"
+        #             ];
+        #             endpoint = "nalgor.net:41883";
+        #             persistentKeepalive = 25;
+        #           }
+        #         ];
+        #       };
+        #     };
+        #   };
+        # };
 
         system.stateVersion = "25.11";
       }
@@ -255,24 +302,6 @@
       boot.initrd.availableKernelModules = ["xhci_pci" "ahci" "usbhid" "usb_storage" "sd_mod"];
       boot.initrd.kernelModules = [];
       boot.kernelModules = ["kvm-intel"];
-
-      fileSystems."/" = {
-        device = "/dev/mapper/crypt-root";
-        fsType = "ext4";
-      };
-
-      boot.initrd.luks.devices.crypt-root.device = "/dev/disk/by-uuid/4438f2b3-0e46-4942-8896-b8d984265655";
-      boot.initrd.luks.devices.crypt-swap.device = "/dev/disk/by-uuid/a478d497-5266-483f-b27e-5585b8035dfa";
-
-      fileSystems."/boot" = {
-        device = "/dev/disk/by-uuid/87BB-6093";
-        fsType = "vfat";
-        options = ["fmask=0077" "dmask=0077"];
-      };
-
-      swapDevices = [
-        {device = "/dev/mapper/crypt-swap";}
-      ];
 
       nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
       hardware.cpu.intel.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;

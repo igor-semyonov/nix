@@ -38,7 +38,6 @@
               dropbox-cli
               cryptomator
               zoxide
-              python313
               unzip
               starship
               ripgrep
@@ -51,6 +50,7 @@
           home = {
             modules = with self.homeModules;
               [
+                programming-starter
                 ({pkgs, ...}: {
                   userConfig = {
                     name = name;
