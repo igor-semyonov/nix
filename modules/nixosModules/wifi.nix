@@ -44,6 +44,11 @@
               default = "sae";
               description = "Key management: wpa-psk is WPA2, sae is WPA3.";
             };
+            band = lib.mkOption {
+              type = lib.types.nullOr (lib.types.enum ["a" "bg"]);
+              default = null;
+              description = "Restrict to 5 GHz (a) or 2.4 GHz (bg); null allows both.";
+            };
             priority = lib.mkOption {
               type = lib.types.int;
               default = 0;
@@ -75,10 +80,12 @@
                 type = "wifi";
                 autoconnect-priority = net.priority;
               };
-              wifi = {
-                inherit (net) ssid;
-                mode = "infrastructure";
-              };
+              wifi =
+                {
+                  inherit (net) ssid;
+                  mode = "infrastructure";
+                }
+                // lib.optionalAttrs (net.band != null) {inherit (net) band;};
               wifi-security = {
                 inherit (net) key-mgmt;
                 psk = "$" + envVar name;

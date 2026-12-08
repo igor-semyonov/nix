@@ -22,13 +22,32 @@
     leto-disks
     wifi
     {
+      # iwd mishandles brcmfmac's firmware offloads: it failed auth (status 16)
+      # on the nearby AP and settled on a distant 2.4 GHz one.
       igix.wifi = {
         enable = true;
+        backend = "wpa_supplicant";
         networks.UFP-40-Kids = {
           ssid = "UFP-40-Kids";
           pskSecret = "wifi-ufp-40-kids";
           key-mgmt = "wpa-psk";
+          # BCM43602 with Apple's board config and the 2015 firmware associates
+          # on 2.4 GHz but drops nearly all traffic; 5 GHz is solid.
+          band = "a";
         };
+      };
+
+      # feature_disable=0x82000 drops firmware SAE/supplicant offload so
+      # wpa_supplicant runs the handshake; roamoff=1 disables firmware roaming.
+      # In modprobe options so the post-resume reload keeps them.
+      boot.extraModprobeConfig = ''
+        options brcmfmac feature_disable=0x82000 roamoff=1
+      '';
+      # The firmware intermittently wedges on S3 resume (every ioctl times out
+      # until reboot); unloading before sleep forces a clean firmware download.
+      powerManagement = {
+        powerDownCommands = "rmmod brcmfmac_wcc brcmfmac || true";
+        resumeCommands = "modprobe brcmfmac";
       };
     }
 
@@ -75,8 +94,9 @@
               RUNTIME_PM_ON_AC = "auto";
               RUNTIME_PM_ON_BAT = "auto";
 
-              # Optional: Help with Broadcom Wi-Fi power drain
-              WIFI_PWR_ON_BAT = "on";
+              # brcmfmac power save stalls throughput.
+              WIFI_PWR_ON_AC = "off";
+              WIFI_PWR_ON_BAT = "off";
             };
           };
           thermald.enable = true;
@@ -98,13 +118,23 @@
         };
 
         # Enable PowerTop auto-tuning on boot
-        powerManagement.powertop.enable = true;
+        powerManagement.powertop = {
+          enable = true;
+          # --auto-tune re-enables wifi power save.
+          postStart = "${pkgs.iw}/bin/iw dev wlan0 set power_save off || true";
+        };
+        networking.networkmanager.wifi.powersave = false;
 
         # intel internal graphics
         boot.kernelParams = [
           "i915.enable_fbc=1"
-          "pcie_aspm=force" # disable this if bluetooth or wifi is unstable
+          # pcie_aspm=force: suspected in amdgpu's post-resume sdma0 timeout.
+          # "pcie_aspm=force"
           "nmi_watchdog=0"
+          # amdgpu (SI/Verde) left VCE busy at suspend, forcing a PCI config
+          # reset; resume then failed the gfx ring test. Mask drops block 8
+          # (vce_v1_0). radeon resumes the GPU but corrupts the panel.
+          "amdgpu.ip_block_mask=0xff"
         ];
         # mbpfan reads sensors from these.
         boot.kernelModules = ["coretemp" "applesmc"];

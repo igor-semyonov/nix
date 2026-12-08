@@ -714,6 +714,8 @@
         plasmanotifyrc = {
           DoNotDisturb.WhenScreenSharing = false;
           Notifications.PopupTimeout = 3000;
+          # Still logged in history. overrideConfig wipes GUI-set per-app rules.
+          "Services/kdeconnect".ShowPopups = false;
         };
         plasmarc.OSD.Enabled = true;
         spectaclerc = {
