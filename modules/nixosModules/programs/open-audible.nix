@@ -14,11 +14,11 @@
     # and makeWrapper can parameterise.
     openaudible = pkgs.stdenv.mkDerivation (finalAttrs: {
       pname = "openaudible";
-      version = "5.0.3";
+      version = "5.4";
 
       src = pkgs.fetchurl {
         url = "https://github.com/openaudible/openaudible/releases/download/v${finalAttrs.version}/OpenAudible_${finalAttrs.version}_x86_64.deb";
-        hash = "sha256-Q2+Y+yJLjsVcv08t5FNhbTvm/un39IxCJw4+h+1YkDM=";
+        hash = "sha256-qdTjcWB7sxfNI8y6ydMUPpkVCYLuZMy1N7j9QKrghc8=";
       };
 
       nativeBuildInputs = with pkgs; [
