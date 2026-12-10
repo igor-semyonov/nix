@@ -43,13 +43,38 @@
       boot.extraModprobeConfig = ''
         options brcmfmac feature_disable=0x82000 roamoff=1
       '';
-      # The firmware intermittently wedges on S3 resume (every ioctl times out
-      # until reboot); unloading before sleep forces a clean firmware download.
-      powerManagement = {
-        powerDownCommands = "rmmod brcmfmac_wcc brcmfmac || true";
-        resumeCommands = "modprobe brcmfmac";
-      };
     }
+    (
+      {pkgs, ...}: {
+        # The firmware intermittently wedges on resume (every ioctl times out
+        # until reboot); unloading before sleep forces a clean firmware download.
+        powerManagement = {
+          powerDownCommands = "${pkgs.kmod}/bin/rmmod brcmfmac_wcc brcmfmac || true";
+          resumeCommands = "${pkgs.kmod}/bin/modprobe brcmfmac";
+        };
+
+        # amdgpu (SI/Verde) fails the gfx ring test on every S3 and S4 resume
+        # (radeon corrupts the panel instead), so the panel runs on the Intel
+        # iGPU. gpu-power-prefs=1 makes the firmware boot with the gmux on IGD;
+        # the EFI stub already calls apple_set_os, which keeps the iGPU visible.
+        # Revert: write 00 instead of 01, or NVRAM reset (Cmd+Opt+P+R).
+        systemd.services.gpu-power-prefs-igd = {
+          description = "Boot with the gmux switched to the Intel iGPU";
+          wantedBy = ["multi-user.target"];
+          serviceConfig.Type = "oneshot";
+          path = [pkgs.coreutils pkgs.e2fsprogs];
+          script = ''
+            var=/sys/firmware/efi/efivars/gpu-power-prefs-fa4ce28d-b62f-4c99-9cc3-6815686e30f9
+            # 4-byte attributes (NV|BS|RT), then the value.
+            want=$(printf '\x07\x00\x00\x00\x01\x00\x00\x00' | od -An -tx1)
+            if [ "$(od -An -tx1 "$var" 2>/dev/null)" != "$want" ]; then
+              if [ -e "$var" ]; then chattr -i "$var"; fi
+              printf '\x07\x00\x00\x00\x01\x00\x00\x00' > "$var"
+            fi
+          '';
+        };
+      }
+    )
 
     # power management
     (
@@ -121,7 +146,11 @@
         powerManagement.powertop = {
           enable = true;
           # --auto-tune re-enables wifi power save.
-          postStart = "${pkgs.iw}/bin/iw dev wlan0 set power_save off || true";
+          postStart = ''
+            for d in /sys/class/net/*/wireless; do
+              ${pkgs.iw}/bin/iw dev "$(basename "$(dirname "$d")")" set power_save off || true
+            done
+          '';
         };
         networking.networkmanager.wifi.powersave = false;
 
@@ -131,10 +160,6 @@
           # pcie_aspm=force: suspected in amdgpu's post-resume sdma0 timeout.
           # "pcie_aspm=force"
           "nmi_watchdog=0"
-          # amdgpu (SI/Verde) left VCE busy at suspend, forcing a PCI config
-          # reset; resume then failed the gfx ring test. Mask drops block 8
-          # (vce_v1_0). radeon resumes the GPU but corrupts the panel.
-          "amdgpu.ip_block_mask=0xff"
         ];
         # mbpfan reads sensors from these.
         boot.kernelModules = ["coretemp" "applesmc"];
@@ -222,12 +247,12 @@
             "quiet"
             "splash"
             "rd.udev.log_level=3"
-            "brcmfmac.feature_disable=0x82000"
             "8250.nr_uarts=0"
+            # amdgpu isn't in the initrd, so plymouth otherwise waits its full
+            # DeviceTimeout (8 s) for a native KMS device before showing the
+            # LUKS prompt on simpledrm.
+            "plymouth.use-simpledrm"
           ];
-          extraModprobeConfig = ''
-            options brcmfmac roamoff=1
-          '';
           plymouth.enable = lib.mkForce true;
           loader = {
             efi = {
