@@ -21,6 +21,8 @@
           eval "$(${pkgs.zoxide}/bin/zoxide init zsh)"
 
           ${config.igix.gitWorktree.shellIntegration}
+
+          vimd() { vim "+DiffviewOpen $*"; }
         '';
       shellAliases = {
         ff = "fastfetch";
