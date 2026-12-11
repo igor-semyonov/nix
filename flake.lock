@@ -793,11 +793,11 @@
         "wrappers": "wrappers"
       },
       "locked": {
-        "lastModified": 1796995473,
-        "narHash": "sha256-+ets2cZugbiPSUufagcBzMmRJj9sTDD/jlGdngTdFkw=",
+        "lastModified": 1796997589,
+        "narHash": "sha256-/1sPUk/QBltn7rSeCZiFzL3p6pnBFwNzsbaDDscHqjA=",
         "owner": "igor-semyonov",
         "repo": "nvim",
-        "rev": "396af93d97dd3d9370bbcab2871ebde55bc57517",
+        "rev": "577f26c19124dbaeed9aeb8835e02826f9a808d8",
         "type": "github"
       },
       "original": {
