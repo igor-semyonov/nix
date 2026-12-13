@@ -12,6 +12,9 @@
       programs-firefox
     ];
 
+    # Also gates CPU microcode updates (hosts default updateMicrocode to it).
+    hardware.enableRedistributableFirmware = true;
+
     # Boot settings
     boot = {
       supportedFilesystems = ["ntfs"];
