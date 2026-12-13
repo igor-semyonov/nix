@@ -193,12 +193,23 @@
           cudaCapabilities = ["8.9"];
           cudaForwardCompat = false;
         };
-        boot.kernelPackages = lib.mkForce pkgs.linuxPackages_7_2;
+        # Held back only for the 610.57.04 pin below, which fails to build on
+        # >=7.3 (dmem_cgroup_register_region signature change). Return to
+        # linuxPackages_latest when the pin goes.
+        boot.kernelPackages = lib.mkForce pkgs.linuxPackages_6_18;
         hardware = {
           graphics = {
             enable = true;
           };
           nvidia = {
+            # 615+ deadlocks nvidia-modeset against kwin_wayland on DP hotplug
+            # (KVM switch); see 1cb986c. Still present in 620.85.02. Unpin to
+            # `latest` once NVIDIA/open-gpu-kernel-modules closes as fixed:
+            #   #1371  root cause (nvkms pmlock vs RM API lock in DP link query)
+            #   #1392  same journal signature as here
+            #   #1367, #1405  DP hang / replug black screen
+            # Release notes mentioning the fix aren't enough; it has to survive
+            # repeated KVM switches here first.
             package = config.boot.kernelPackages.nvidiaPackages.mkDriver {
               version = "610.57.04";
               sha256_64bit = "sha256-suk1xmuDuwDAyFe8jg7g/VLekoa0DJzB7sKafOfrEW0=";
