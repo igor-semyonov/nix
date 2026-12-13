@@ -2,12 +2,17 @@
   flake.homeModules.gpg = {
     pkgs,
     lib,
+    config,
     ...
-  }: {
+  }: let
+    gitKey = config.userConfig.gitKey or null;
+  in {
     # Install gpg via home-manager module
     programs.gpg = {
       enable = true;
       settings = {
+        # Otherwise gpg signs with the first secret key in the keyring.
+        default-key = lib.mkIf (gitKey != null) "0x${gitKey}";
         personal-cipher-preferences = "AES256";
         personal-digest-preferences = "SHA512";
         personal-compress-preferences = "ZLIB BZIP2 ZIP Uncompressed";
