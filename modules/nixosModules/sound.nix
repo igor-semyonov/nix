@@ -527,8 +527,12 @@
         description = "Retune the DAC to match the playing stream's sample rate";
         wantedBy = ["pipewire.service"];
         partOf = ["pipewire.service"];
-        after = ["pipewire.service" "wireplumber.service"];
+        # pactl talks to pipewire-pulse, not pipewire. Before its socket exists libpulse
+        # autospawns a real pulseaudio, which then fails on the read-only /run/user.
+        wants = ["pipewire-pulse.socket"];
+        after = ["pipewire.service" "wireplumber.service" "pipewire-pulse.socket"];
         unitConfig.ConditionUser = "!@system";
+        environment.PULSE_CLIENTCONFIG = "${pkgs.writeText "dac-retune-client.conf" "autospawn = no\n"}";
         serviceConfig = {
           ExecStart = "${retune}/bin/dac-retune";
           Restart = "always";
