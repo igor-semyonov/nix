@@ -124,7 +124,7 @@
           numlockOnStartup = "on";
           layouts = [
             {
-              layout = "en";
+              layout = "us";
             }
           ];
           # repeatDelay = 250;
