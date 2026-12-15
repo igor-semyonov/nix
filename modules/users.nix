@@ -33,6 +33,7 @@
               nmap
               pciutils
               gh
+              glab
               pass
               dropbox
               dropbox-cli
