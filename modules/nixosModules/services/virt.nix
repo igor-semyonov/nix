@@ -23,44 +23,47 @@ in {
       };
       spiceUSBRedirection.enable = lib.mkEnableOption "Enable spice usb redirection";
     };
-    config = lib.mkIf cfg.enable {
-      users.users = lib.mapAttrs (n: v: {extraGroups = ["kvm" "libvirtd"];}) (filterUsers users includedUsers);
-      programs.virt-manager.enable = true;
-      virtualisation = {
-        libvirtd = {
-          enable = true;
-          qemu = {
-            vhostUserPackages = with pkgs; [virtiofsd];
-            swtpm.enable = true;
+    config = lib.mkIf cfg.enable (lib.mkMerge [
+      {
+        users.users = lib.mapAttrs (n: v: {extraGroups = ["kvm" "libvirtd"];}) (filterUsers users includedUsers);
+        programs.virt-manager.enable = true;
+        virtualisation = {
+          libvirtd = {
+            enable = true;
+            qemu = {
+              vhostUserPackages = with pkgs; [virtiofsd];
+              swtpm.enable = true;
+            };
           };
-          allowedBridges = ["br0"];
+          spiceUSBRedirection.enable = cfg.spiceUSBRedirection.enable;
         };
-        spiceUSBRedirection.enable = cfg.spiceUSBRedirection.enable;
-      };
 
-      networking = {
-        bridges.br0 = {
-          interfaces = cfg.hardware-interfaces;
+        environment.systemPackages = with pkgs; [
+          dnsmasq
+          OVMFFull
+        ];
+      }
+      (lib.mkIf (cfg.hardware-interfaces != []) {
+        virtualisation.libvirtd.allowedBridges = ["br0"];
+        networking = {
+          bridges.br0 = {
+            interfaces = cfg.hardware-interfaces;
+          };
+          interfaces =
+            {
+              br0.useDHCP = true;
+            }
+            // builtins.listToAttrs (
+              map (
+                name: {
+                  name = name;
+                  value = {useDHCP = true;};
+                }
+              )
+              cfg.hardware-interfaces
+            );
         };
-        interfaces =
-          {
-            br0.useDHCP = true;
-          }
-          // builtins.listToAttrs (
-            map (
-              name: {
-                name = name;
-                value = {useDHCP = true;};
-              }
-            )
-            cfg.hardware-interfaces
-          );
-      };
-
-      environment.systemPackages = with pkgs; [
-        dnsmasq
-        OVMFFull
-      ];
-    };
+      })
+    ]);
   };
 }
