@@ -18,6 +18,7 @@
         xdg
         flatpak
         easyeffects
+        foliate
       ];
     };
     homeModules.igix-desktop-mac = {
