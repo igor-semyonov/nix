@@ -1,8 +1,4 @@
-{
-  config,
-  filterUsers,
-  ...
-}: {
+{...}: {
   flake.nixosModules.programs-steam = {
     pkgs,
     lib,
@@ -27,11 +23,13 @@
       remotePlay.openFirewall = true;
       extest.enable = true;
     };
-    users.users = lib.mapAttrs (n: v: {
+    # includedUsers is the consuming host's list; igix's own flake-level
+    # users don't exist on hosts from other flakes.
+    users.users = lib.genAttrs includedUsers (_: {
       packages = with pkgs; [
         protonup-qt
         mangohud
       ];
-    }) (filterUsers config.users includedUsers);
+    });
   };
 }
