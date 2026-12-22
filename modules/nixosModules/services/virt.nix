@@ -1,10 +1,4 @@
-{
-  config,
-  filterUsers,
-  ...
-}: let
-  users = config.users;
-in {
+{...}: {
   flake.nixosModules.virt = {
     pkgs,
     lib,
@@ -25,7 +19,9 @@ in {
     };
     config = lib.mkIf cfg.enable (lib.mkMerge [
       {
-        users.users = lib.mapAttrs (n: v: {extraGroups = ["kvm" "libvirtd"];}) (filterUsers users includedUsers);
+        # includedUsers is the consuming host's list; igix's own flake-level
+        # users don't exist on hosts from other flakes.
+        users.users = lib.genAttrs includedUsers (_: {extraGroups = ["kvm" "libvirtd"];});
         programs.virt-manager.enable = true;
         virtualisation = {
           libvirtd = {
