@@ -188,6 +188,18 @@
         '';
       };
 
+      memoryMax = lib.mkOption {
+        type = lib.types.nullOr lib.types.singleLineStr;
+        default = "${toString (8 * 1024 * 1024)}K";
+        description = ''
+          Hard RAM cap for the frigate unit, or null for none. It covers its
+          tmpfs pages too (the segment cache and /dev/shm frames). Swap is
+          disabled for the unit along with it, so a runaway ffmpeg is OOM-killed
+          inside the cgroup and restarted by Frigate's watchdog instead of
+          pushing the rest of the host into swap.
+        '';
+      };
+
       restream = {
         enable = lib.mkEnableOption ''
           go2rtc's RTSP restream (TCP 8554) on {option}`igix.frigate.firewallInterfaces`,
@@ -271,6 +283,16 @@
               type = lib.types.singleLineStr;
               default = "h264Preview_01_sub";
               description = "RTSP path of the low-resolution stream, used for detection.";
+            };
+
+            audio = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = ''
+                Keep the camera's audio. When false, go2rtc requests only the
+                video track from the camera, so no consumer (Frigate,
+                restream clients) ever receives audio.
+              '';
             };
 
             detect = {
@@ -361,7 +383,9 @@
           streams = lib.concatMapAttrs (name: cam: let
             # go2rtc resolves ${...} from $CREDENTIALS_DIRECTORY and masks the
             # value in its logs and API responses.
-            url = path: "rtsp://${cam.username}:\${${name}_password}@${cam.host}:554/${path}";
+            url = path:
+              "rtsp://${cam.username}:\${${name}_password}@${cam.host}:554/${path}"
+              + lib.optionalString (!cam.audio) "#media=video";
           in
             {
               ${name} = url cam.mainPath;
@@ -370,7 +394,9 @@
             // lib.optionalAttrs cfg.nvidia {
               # Browsers rarely decode HEVC. go2rtc runs this NVENC transcode
               # only while a client is watching it.
-              "${name}_h264" = "ffmpeg:${name}#video=h264#hardware=cuda#audio=copy";
+              "${name}_h264" =
+                "ffmpeg:${name}#video=h264#hardware=cuda"
+                + lib.optionalString cam.audio "#audio=copy";
             })
           cfg.cameras;
         };
@@ -394,6 +420,11 @@
           # CUDA EP) into writable+executable memory. The upstream module sets
           # this plainly, so only mkForce can lift it.
           MemoryDenyWriteExecute = lib.mkIf (cfg.nvidia || cfg.cuda) (lib.mkForce false);
+          MemoryMax = lib.mkIf (cfg.memoryMax != null) cfg.memoryMax;
+          MemorySwapMax = lib.mkIf (cfg.memoryMax != null) "0";
+          # The default, stop, would take all of Frigate down with the one
+          # process the kernel killed.
+          OOMPolicy = lib.mkIf (cfg.memoryMax != null) "continue";
         };
       };
 
@@ -510,7 +541,10 @@
                   ];
                 # Stream copy: recordings keep the camera's own encoding. Any
                 # re-encode would be a second lossy generation.
-                output_args.record = "preset-record-generic-audio-copy";
+                output_args.record =
+                  if cam.audio
+                  then "preset-record-generic-audio-copy"
+                  else "preset-record-generic";
               };
               detect = {
                 enabled = true;

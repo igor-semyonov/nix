@@ -124,6 +124,9 @@
         cameras.cam12 = {
           host = "10.10.70.12";
           passwordFile = config.sops.secrets.cam12-password-urlencoded.path;
+          # Its RTSP connection stalls; on reconnect the AAC timestamps jump
+          # and the record ffmpeg once grew without bound (59 GB).
+          audio = false;
           detect = {
             stream = "main";
             width = 1280;
