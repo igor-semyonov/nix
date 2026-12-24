@@ -190,9 +190,9 @@ encode() {
       $1 == "speed"    { s = $2 }
       $1 == "progress" { if (++n % 300 == 0 || $2 == "end") printf("media-encode: %s at %s (%s)\n", name, t, s); fflush() }
     ' || {
-        rm -f "$tmp"
-        return 1
-    }
+            rm -f "$tmp"
+            return 1
+        }
 
     # Never clobber: two discs of one title, or a re-rip under a name already in
     # the library, would otherwise silently replace hours of finished work.

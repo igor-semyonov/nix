@@ -141,11 +141,11 @@ process() {
         # means earlier titles may already be queued for encoding.
         makemkvcon --noscan --progress=-same --minlength="$min_length" \
             mkv "dev:$device" "$index" "$scratch" || {
-            echo "media-rip: makemkvcon failed on title $index" >&2
-            rm -rf "$scratch"
-            rmdir "$stage" 2>/dev/null || true
-            return 1
-        }
+                echo "media-rip: makemkvcon failed on title $index" >&2
+                rm -rf "$scratch"
+                rmdir "$stage" 2>/dev/null || true
+                return 1
+            }
 
         shopt -s nullglob
         fresh=("$scratch"/*.mkv)
