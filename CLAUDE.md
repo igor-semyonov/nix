@@ -76,3 +76,5 @@ Terse. Comment only non-obvious technical reasoning — why Vultr's IPv6 needs R
 instead of a static gateway, why an option is overridden elsewhere at install
 time. Never restate what the code already says, and never annotate an obvious
 consequence of the host's specs.
+
+home manager is primarily evaluated as a nixosmodule, not standalone on nixos systems.
