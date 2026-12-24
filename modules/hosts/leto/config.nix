@@ -178,30 +178,14 @@
     {igix.u2f.enable = true;}
 
     inputs.hardware.nixosModules.apple-macbook-pro-11-5
-    # facetimehd <= 0.7.2 calls strncpy, removed in kernel 7.2. Upstream fix
-    # (patjak/facetimehd#335) is merged but untagged; drop once nixpkgs ships it.
-    {
-      nixpkgs.overlays = [
-        (final: prev: {
-          linuxPackages_latest = prev.linuxPackages_latest.extend (kfinal: kprev: {
-            facetimehd = kprev.facetimehd.overrideAttrs (old: {
-              patches =
-                (old.patches or [])
-                ++ [
-                  (final.fetchpatch {
-                    url = "https://github.com/patjak/facetimehd/commit/05b8f99220be2f449eebf772f8a860ce8fdd5775.patch";
-                    hash = "sha256-xUxOhYG4OsJFhzkaHM+nnTefJD6kX+hjRA8PZURV/Vc=";
-                  })
-                ];
-            });
-          });
-        })
-      ];
-    }
     # inputs.hardware.nixosModules.common-gpu-amd-southern-islands
     # inputs.hardware.nixosModules.common-pc-ssd
     (
-      {config, ...}: {
+      {
+        config,
+        pkgs,
+        ...
+      }: {
         sops.secrets = {
           # leto-wg-privkey = {};
           kaladin-pw.neededForUsers = true;
@@ -228,6 +212,8 @@
             ];
           }
         ];
+
+        environment.systemPackages = [pkgs.tuxtype];
 
         nix.settings = {
           download-buffer-size = 8 * 1024 * 1024 * 1024;
