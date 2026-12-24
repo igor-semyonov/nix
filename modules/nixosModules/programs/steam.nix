@@ -28,7 +28,6 @@
     users.users = lib.genAttrs includedUsers (_: {
       packages = with pkgs; [
         protonup-qt
-        mangohud
       ];
     });
   };

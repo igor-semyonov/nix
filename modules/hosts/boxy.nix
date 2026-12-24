@@ -12,6 +12,8 @@
   groups = {"i2c" = {};};
   homeModules = [
     self.homeModules.dropbox
+    self.homeModules.mangohud
+    {igix.mangohud.enable = true;}
     {
       igix.dropbox = {
         enable = true;

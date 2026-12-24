@@ -15,6 +15,8 @@
   nixosHomeManagerModule = true;
   homeModules = [
     {programs.alacritty.settings.font.size = lib.mkForce 56.0;}
+    self.homeModules.mangohud
+    {igix.mangohud.enable = true;}
   ];
   nixosModules = with self.nixosModules; [
     common-desktop
