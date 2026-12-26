@@ -33,6 +33,19 @@ BLOCK = SAMPLE_RATE // 10
 SD_LISTEN_FDS_START = 3
 CYRILLIC = re.compile(r"[\u0400-\u052F]")
 LATIN = re.compile(r"[A-Za-z\u00C0-\u024F]")
+# ISO 8601 / RFC 3339 date, optionally with time, fraction and zone. Bounded by non-digits
+# so it never bites into a longer number.
+ISO = re.compile(
+    r"(?<![\d-])(\d{4})-(\d{2})-(\d{2})"
+    r"(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?(?![\d:]|-\d)"
+)
+# Kokoro renders the first word of each inference near-silent at high speed ("Then" at
+# 2.25x: 0.00 of the utterance's RMS). Two pause tokens in front restore it (1.59); the
+# padding's silence is cut back off using the model's own word timestamps.
+KOKORO_PAD = "... ... "
+KOKORO_LEAD_S = 0.08
+MONTHS_EN = "January February March April May June July August September October November December".split()
+MONTHS_RU = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
 
 
 @dataclass
@@ -69,11 +82,17 @@ def normalize(text: str) -> str:
 
 def segments(text: str) -> list[tuple[str, str]]:
     """Split into (lang, text) runs. Digits, spaces and punctuation stay with the run
-    before them, so a switch only happens at the first letter of the other script."""
+    before them, so a switch only happens at the first letter of the other script.
+    ISO timestamps count as neutral: their `T`/`Z` must not cut a Russian sentence."""
     out: list[tuple[str, str]] = []
     lang: str | None = None
     start = 0
+    neutral = set()
+    for m in ISO.finditer(text):
+        neutral.update(range(m.start(), m.end()))
     for i, ch in enumerate(text):
+        if i in neutral:
+            continue
         cur = "ru" if CYRILLIC.match(ch) else "en" if LATIN.match(ch) else None
         if cur is None or cur == lang:
             continue
@@ -83,6 +102,62 @@ def segments(text: str) -> list[tuple[str, str]]:
         lang = cur
     out.append((lang or "en", text[start:]))
     return [(lg, t) for lg, t in out if re.search(r"\w", t)]
+
+
+def _plural_ru(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def _zone(z: str | None, lang: str) -> str:
+    if not z:
+        return ""
+    if z == "Z":
+        return " UTC" if lang == "en" else " по Гринвичу"
+    sign, hh, mm = z[0], int(z[1:3]), int(z[-2:]) if len(z) > 3 else 0
+    if hh == 0 and mm == 0:
+        return " UTC" if lang == "en" else " по Гринвичу"
+    if lang == "en":
+        off = num2words(hh) + (f" {num2words(mm)}" if mm else "")
+        return f" UTC {'plus' if sign == '+' else 'minus'} {off}"
+    off = num2words(hh, lang="ru") + (f" {num2words(mm, lang='ru')}" if mm else "")
+    return f" по Гринвичу {'плюс' if sign == '+' else 'минус'} {off}"
+
+
+def expand_dates(text: str, lang: str) -> str:
+    def say(m: re.Match[str]) -> str:
+        y, mo, d = int(m[1]), int(m[2]), int(m[3])
+        if not (1 <= mo <= 12 and 1 <= d <= 31):
+            return m[0]
+        h, mi, sec = (int(g) if g else None for g in (m[4], m[5], m[6]))
+        if h is not None and not (h <= 23 and mi is not None and mi <= 59 and (sec or 0) <= 60):
+            return m[0]
+        if lang == "en":
+            out = f"{MONTHS_EN[mo - 1]} {num2words(d, to='ordinal')}, {num2words(y, to='year')}"
+            if h is not None:
+                assert mi is not None
+                hm = num2words(h)
+                hm += " hundred" if mi == 0 and h else (f" oh {num2words(mi)}" if mi < 10 else f" {num2words(mi)}")
+                out += f", {hm}"
+                if sec:
+                    out += f" and {num2words(sec)} second{'s' if sec != 1 else ''}"
+        else:
+            out = (
+                f"{num2words(d, lang='ru', to='ordinal', gender='n')} {MONTHS_RU[mo - 1]} "
+                f"{num2words(y, lang='ru', to='ordinal', case='genitive')} года"
+            )
+            if h is not None:
+                assert mi is not None
+                out += f", {num2words(h, lang='ru')} {_plural_ru(h, 'час', 'часа', 'часов')}"
+                out += f" {num2words(mi, lang='ru', gender='f')} {_plural_ru(mi, 'минута', 'минуты', 'минут')}"
+                if sec:
+                    out += f" {num2words(sec, lang='ru', gender='f')} {_plural_ru(sec, 'секунда', 'секунды', 'секунд')}"
+        return out + (_zone(m[7], lang) if h is not None else "")
+
+    return ISO.sub(say, text)
 
 
 def ru_numbers(text: str) -> str:
@@ -116,12 +191,30 @@ class Engines:
 
     def render(self, text: str, speed: float) -> Iterator[np.ndarray]:
         for lang, seg in segments(text):
+            seg = expand_dates(seg, lang)
             if lang == "ru" and self.silero is not None:
                 yield from self._silero(seg, speed)
             else:
-                for r in self.kokoro(seg, voice=self.voice, speed=speed):
-                    if r.audio is not None:
-                        yield r.audio.cpu().numpy().astype(np.float32)
+                yield from self._kokoro(seg, speed)
+
+    def _kokoro(self, text: str, speed: float) -> Iterator[np.ndarray]:
+        # One inference per sentence, because the swallowed-first-word problem hits
+        # every inference, and KPipeline's own chunking would leave later ones unpadded.
+        for sent in re.split(r"(?<=[.!?…])\s+|\n+", text):
+            if not re.search(r"\w", sent):
+                continue
+            for i, r in enumerate(self.kokoro(KOKORO_PAD + sent.strip(), voice=self.voice, speed=speed)):
+                if r.audio is None:
+                    continue
+                audio = r.audio.cpu().numpy().astype(np.float32)
+                if i == 0:
+                    start = next(
+                        (t.start_ts for t in r.tokens or [] if t.start_ts is not None and re.search(r"\w", t.text)),
+                        None,
+                    )
+                    if start is not None:
+                        audio = audio[max(0, int((start - KOKORO_LEAD_S) * SAMPLE_RATE)) :]
+                yield audio
 
     def _silero(self, text: str, speed: float) -> Iterator[np.ndarray]:
         assert self.silero is not None

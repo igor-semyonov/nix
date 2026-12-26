@@ -42,6 +42,7 @@
     known-devices = {
       fiio-k9 = {
         match = "~alsa_output\\.usb-.*FiiO_K9.*";
+        nodeName = "alsa_output.usb-GuangZhou_FiiO_Electronics_Co._Ltd_FiiO_K9-00.analog-stereo";
         rates = [44100 48000 88200 96000 176400 192000 352800 384000 705600 768000];
       };
       questyle-m15i = {
@@ -308,6 +309,26 @@
                 Measure rather than trusting `/proc` -- and note a rate absent from the
                 graph-wide list can never be selected here, so verify with it present or
                 pipewire's same-family fallback will fake a ceiling.
+              '';
+            };
+
+            nodeName = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = known-devices.${name}.nodeName or null;
+              defaultText = lib.literalExpression "the matching `knownDeviceRates` entry's name, if the attribute name is one, else null";
+              example = "alsa_output.usb-GuangZhou_FiiO_Electronics_Co._Ltd_FiiO_K9-00.analog-stereo";
+              description = ''
+                Pin this sink's `node.name`, undoing wireplumber's `.N` dedupe suffix.
+
+                The ALSA monitor appends `.2`, `.3`, ... when the name is still in its
+                table, which a node that was not cleanly removed leaves behind. The saved
+                default then names a node that no longer exists, so wireplumber falls back
+                through its default-sink history -- which outranks every priority.session
+                and can hold a virtual sink such as easyeffects_sink. Rules run after the
+                dedupe, so renaming here restores the name the saved default expects.
+
+                Matches only this exact name plus an optional numeric suffix, not `match`,
+                which may cover several of the device's sinks.
               '';
             };
 
@@ -605,6 +626,12 @@
                     actions.update-props."node.always-process" = cfg.alwaysProcess;
                   }
                 ]
+                ++ lib.concatMap (d:
+                  lib.optional (d.nodeName != null) {
+                    matches = [{"node.name" = "~^${lib.escapeRegex d.nodeName}(\\.[0-9]+)?$";}];
+                    actions.update-props."node.name" = d.nodeName;
+                  })
+                (lib.attrValues cfg.devices)
                 ++ (lib.mapAttrsToList (_: d: {
                     matches = [{"node.name" = d.match;}];
                     actions.update-props =
