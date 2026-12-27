@@ -138,6 +138,32 @@
         + lib.optionalString config.services.speechd.enable "${speechd}/bin/spd-say --cancel || true\n";
     };
 
+    # Voxin.SPEED_CURVE in ./tts_server.py (keep in sync): rate multiplier -> ECI speed unit.
+    voxinCurve = [[0 0.5] [10 0.75] [20 1.0] [50 1.75] [80 2.47] [100 2.97] [120 3.49] [140 3.82]];
+    voxinUnits = m: let
+      at = i: lib.elemAt voxinCurve i;
+      i = lib.findFirst (i: m <= lib.elemAt (at (i + 1)) 1) null (lib.range 0 (lib.length voxinCurve - 2));
+    in
+      if m <= 0.5
+      then 0
+      else if i == null
+      then 140
+      else let
+        u0 = lib.elemAt (at i) 0;
+        r0 = lib.elemAt (at i) 1;
+        u1 = lib.elemAt (at (i + 1)) 0;
+        r1 = lib.elemAt (at (i + 1)) 1;
+      in
+        builtins.floor (u0 + (u1 - u0) * (m - r0) / (r1 - r0) + 0.5);
+    # speechd's voxin module maps DefaultRate 0..100 linearly onto ECI 20..140 (the voices'
+    # default 20 upward) and -100..0 onto 0..20; invert that.
+    speechdRate = m: let
+      u = voxinUnits m;
+    in
+      if u >= 20
+      then builtins.floor ((u - 20) * 100.0 / 120 + 0.5)
+      else u * 5 - 100;
+
     tts-selection = pkgs.writeShellApplication {
       name = "tts-selection";
       runtimeInputs = [tts pkgs.wl-clipboard];
@@ -279,6 +305,17 @@
             select it. Independent of `backend`.
           '';
         };
+        speechDispatcherSpeed = lib.mkOption {
+          type = lib.types.nullOr (lib.types.addCheck lib.types.number (s: s > 0 && s <= 10));
+          default = cfg.speed;
+          defaultText = lib.literalExpression "config.igix.tts.speed";
+          description = ''
+            Default rate multiplier for speech-dispatcher, on the same scale as `speed`
+            (1 = natural, ~3.8 maximum); written as speechd's `DefaultRate`. Clients that
+            set a rate of their own override it -- Orca uses its own rate setting. Not
+            affected by `~/.config/tts-speed-factor`. null keeps the natural rate.
+          '';
+        };
       };
     };
 
@@ -315,6 +352,7 @@
           LogLevel 3
           LogDir "default"
           DefaultVolume 100
+          ${lib.optionalString (cfg.voxin.speechDispatcherSpeed != null) "DefaultRate ${toString (speechdRate cfg.voxin.speechDispatcherSpeed)}"}
           SymbolsPreproc "char"
           SymbolsPreprocFile "gender-neutral.dic"
           SymbolsPreprocFile "font-variants.dic"
