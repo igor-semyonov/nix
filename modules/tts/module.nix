@@ -169,14 +169,21 @@
       runtimeInputs = [tts pkgs.wl-clipboard];
       text = builtins.readFile ./tts-selection.sh;
     };
+    # English only: every language is 1.1 GiB of tessdata against 114 MiB for this.
+    tesseract = pkgs.tesseract.override {enableLanguages = ["eng"];};
+    ocr = pkgs.writeShellApplication {
+      name = "ocr";
+      runtimeInputs = [pkgs.imagemagick tesseract];
+      text = ''exec ${pkgs.python3}/bin/python3 -I ${./ocr.py} "$@"'';
+    };
     tts-screen = pkgs.writeShellApplication {
       name = "tts-screen";
-      runtimeInputs = [tts pkgs.kdePackages.spectacle pkgs.tesseract];
+      runtimeInputs = [tts ocr pkgs.kdePackages.spectacle];
       text = builtins.readFile ./tts-screen.sh;
     };
     tts-region = pkgs.writeShellApplication {
       name = "tts-region";
-      runtimeInputs = [tts pkgs.kdePackages.spectacle pkgs.tesseract];
+      runtimeInputs = [tts ocr pkgs.kdePackages.spectacle];
       text = builtins.readFile ./tts-region.sh;
     };
   in {
@@ -327,6 +334,7 @@
             tts-selection
             tts-screen
             tts-region
+            ocr
           ];
       }
 
