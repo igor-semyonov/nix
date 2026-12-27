@@ -282,8 +282,12 @@ def verify(pg, lite) -> list[str]:
                 f"{email}: verifier bytes {want[email]} became {got.get(email)}"
             )
         note = "" if same else "  MISMATCH"
-        empty = "  (empty hash on the source too)" if want[email].startswith("0/") else ""
-        print(f"  {email:<34} {want[email]:>8} -> {str(got.get(email)):>8}{note}{empty}")
+        empty = (
+            "  (empty hash on the source too)" if want[email].startswith("0/") else ""
+        )
+        print(
+            f"  {email:<34} {want[email]:>8} -> {str(got.get(email)):>8}{note}{empty}"
+        )
 
     for table in ("sends",):
         (count,) = lite.execute(f"select count(*) from {table}").fetchone()
@@ -315,9 +319,11 @@ def verify(pg, lite) -> list[str]:
                 if not TIMESTAMP_RE.match(value):
                     failures.append(f"{table}.{column}: unparseable value {value!r}")
                     break
-    print(f"  {checked} values match diesel's \"%F %T%.f\"")
+    print(f'  {checked} values match diesel\'s "%F %T%.f"')
 
-    print("\n2FA enrolments (0 TOTP, 1 Email, 2 Duo, 3 YubiKey, 7 WebAuthn, 8 Recovery):")
+    print(
+        "\n2FA enrolments (0 TOTP, 1 Email, 2 Duo, 3 YubiKey, 7 WebAuthn, 8 Recovery):"
+    )
     for email, atype, enabled in lite.execute(
         "select u.email, t.atype, t.enabled from twofactor t"
         " join users u on u.uuid = t.user_uuid order by u.email, t.atype"
@@ -343,7 +349,9 @@ def verify(pg, lite) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dsn", help="libpq connection string for the source database")
-    parser.add_argument("sqlite_path", help="Vaultwarden-created db.sqlite3 to load into")
+    parser.add_argument(
+        "sqlite_path", help="Vaultwarden-created db.sqlite3 to load into"
+    )
     parser.add_argument(
         "--verify-only",
         action="store_true",
