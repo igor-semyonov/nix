@@ -35,6 +35,15 @@
       then "--engine kokoro --config ${kokoro.config} --model ${kokoro.model} ${voiceArgs}${lib.optionalString cfg.russian.enable " --silero-model ${silero.ru} --silero-speaker ${cfg.russian.speaker}"}"
       else "--engine voxin --libvoxin ${voxin}/lib/libvoxin.so.1 --voxin-en ${lib.escapeShellArg cfg.voxin.english}${lib.optionalString (cfg.voxin.russian != null) " --voxin-ru ${lib.escapeShellArg cfg.voxin.russian}"}";
 
+    # nixpkgs' sd_voxin is linked against speechd's build-time shim `libvoxin.so`; point
+    # it at the real library instead.
+    speechd = config.services.speechd.package;
+    sd-voxin = pkgs.runCommand "sd_voxin" {nativeBuildInputs = [pkgs.patchelf];} ''
+      cp ${speechd}/libexec/speech-dispatcher-modules/sd_voxin $out
+      chmod u+w $out
+      patchelf --replace-needed libvoxin.so ${voxin}/lib/libvoxin.so.1 $out
+    '';
+
     tts-daemon = pkgs.writeShellApplication {
       name = "tts";
       text = ''exec ${pkgs.python3}/bin/python3 -I ${./tts_client.py} "$@"'';
@@ -204,9 +213,11 @@
         type = lib.types.addCheck lib.types.number (s: s > 0 && s <= 10);
         default = 2.25;
         description = ''
-          `neural` and `voxin` backends: default speaking rate multiplier; `tts SPEED`
-          overrides it per call. Under `voxin`, 1 is the voices' natural rate (about
-          190 wpm for Zoe) and anything past about 3.8 is clamped to the engine's maximum.
+          `neural` and `voxin` backends: default speaking rate multiplier. Overridden
+          without a rebuild by `~/.config/tts-speed-factor` (`$XDG_CONFIG_HOME`), a file
+          holding one number, reread on every request; `tts SPEED` overrides both per
+          call. Under `voxin`, 1 is the voices' natural rate (about 190 wpm for Zoe) and
+          anything past about 3.8 is clamped to the engine's maximum.
         '';
       };
       expandDates = lib.mkOption {
@@ -238,6 +249,18 @@
           default = "Katya-Ml";
           description = "Voice for Cyrillic runs; null sends them to `english` as well.";
         };
+        speechDispatcher = lib.mkOption {
+          type = lib.types.bool;
+          default = cfg.backend == "voxin";
+          defaultText = lib.literalExpression ''config.igix.tts.backend == "voxin"'';
+          description = ''
+            Make Voxin speech-dispatcher's default output module, so Orca, browsers and
+            `spd-say` speak with the installed voices. The module picks a voice by the
+            client's requested language (`en` -> Zoe, `ru` -> Katya); unlike `tts` it does
+            not switch voices mid-text by script. espeak-ng stays loaded for clients that
+            select it. Independent of `backend`.
+          '';
+        };
       };
     };
 
@@ -256,14 +279,36 @@
         systemd.services = lib.listToAttrs (map unitFor resolved);
       })
 
-      (lib.mkIf (cfg.backend == "voxin") {
+      (lib.mkIf (cfg.backend == "voxin" || cfg.voxin.speechDispatcher) {
         assertions = [
           {
             assertion = system == "x86_64-linux";
-            message = "igix.tts.backend = \"voxin\" is packaged for x86_64-linux only";
+            message = "igix.tts: Voxin (backend = \"voxin\" or voxin.speechDispatcher) is packaged for x86_64-linux only";
           }
         ];
         environment.systemPackages = [voxin];
+      })
+
+      (lib.mkIf cfg.voxin.speechDispatcher {
+        # Setting `config` stops the module linking the package's etc/speech-dispatcher, so
+        # module and client configs are referenced from the package by absolute path. Any
+        # AddModule disables autodetection: only the modules listed here load.
+        services.speechd.config = ''
+          LogLevel 3
+          LogDir "default"
+          DefaultVolume 100
+          SymbolsPreproc "char"
+          SymbolsPreprocFile "gender-neutral.dic"
+          SymbolsPreprocFile "font-variants.dic"
+          SymbolsPreprocFile "symbols.dic"
+          SymbolsPreprocFile "emojis.dic"
+          SymbolsPreprocFile "orca.dic"
+          SymbolsPreprocFile "orca-chars.dic"
+          AddModule "voxin" "${sd-voxin}" "${speechd}/etc/speech-dispatcher/modules/voxin.conf"
+          AddModule "espeak-ng" "sd_espeak-ng" "${speechd}/etc/speech-dispatcher/modules/espeak-ng.conf"
+          DefaultModule voxin
+          Include "${speechd}/etc/speech-dispatcher/clients/*.conf"
+        '';
       })
 
       (lib.mkIf (cfg.backend == "neural") {
@@ -293,7 +338,7 @@
           # igix.sound.allowedRates and speech cannot trigger a DAC retune -- a retune's
           # suspend/resume ate the opening words under the wine setup.
           serviceConfig = {
-            ExecStart = "${python}/bin/python3 -I ${./tts_server.py} ${engineArgs} --speed ${toString cfg.speed} --${lib.optionalString (!cfg.expandDates) "no-"}expand-dates --pw-cat ${pkgs.pipewire}/bin/pw-cat";
+            ExecStart = "${python}/bin/python3 -I ${./tts_server.py} ${engineArgs} --speed ${toString cfg.speed} --speed-file %E/tts-speed-factor --${lib.optionalString (!cfg.expandDates) "no-"}expand-dates --pw-cat ${pkgs.pipewire}/bin/pw-cat";
             Restart = "on-failure";
           };
         };

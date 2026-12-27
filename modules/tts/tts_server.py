@@ -5,6 +5,9 @@ Text is split into runs by script and each run goes to that language's voice: wi
 configured English and Russian Vocalizer voices. An engine's voices share one sample
 format, so a mixed paragraph plays back in order as one stream.
 
+Default speed: `--speed-file`, if it exists, holds one number and is reread per request, so
+it changes without a rebuild or restart; otherwise `--speed`.
+
 Protocol: the client sends `<speed>\n<text>` and shuts down its write side. The server
 replies `ok\n` or `error: ...\n` once the request has been spoken, or drops it unspoken
 if the client hangs up first -- killing `tts` is how speech is cancelled.
@@ -439,15 +442,39 @@ def speak(job: Job, engine: "Kokoro | Voxin", pw_cat: str) -> None:
                 pass
 
 
-def read_job(conn: socket.socket, default_speed: float) -> Job | None:
+def valid_speed(s: str) -> float:
+    v = float(s)
+    if not 0 < v <= 10:
+        raise ValueError(s)
+    return v
+
+
+def default_speed(path: str | None, fallback: float) -> float:
+    if not path:
+        return fallback
+    # A typo must not silence hotkeys: fall back, and say why in the journal.
+    try:
+        with open(path) as f:
+            s = f.read().strip()
+    except FileNotFoundError:
+        return fallback
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"tts: ignoring {path}: {e}", file=sys.stderr)
+        return fallback
+    try:
+        return valid_speed(s)
+    except ValueError:
+        print(f"tts: ignoring {path}: want one number in (0, 10], got {s!r}", file=sys.stderr)
+        return fallback
+
+
+def read_job(conn: socket.socket, speed_file: str | None, fallback: float) -> Job | None:
     data = b""
     while chunk := conn.recv(65536):
         data += chunk
     head, _, body = data.decode(errors="replace").partition("\n")
     try:
-        speed = float(head) if head.strip() else default_speed
-        if not 0 < speed <= 10:
-            raise ValueError
+        speed = valid_speed(head) if head.strip() else default_speed(speed_file, fallback)
     except ValueError:
         Job(conn, 0, "").reply(f"error: bad speed {head!r}\n")
         conn.close()
@@ -463,7 +490,8 @@ def read_job(conn: socket.socket, default_speed: float) -> Job | None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", choices=["kokoro", "voxin"], required=True)
-    ap.add_argument("--speed", type=float, required=True)
+    ap.add_argument("--speed", type=float, required=True, help="default when --speed-file is absent")
+    ap.add_argument("--speed-file", help="file holding the default speed; reread per request")
     ap.add_argument("--pw-cat", required=True)
     ap.add_argument("--expand-dates", action=argparse.BooleanOptionalAction, default=True)
     k = ap.add_argument_group("kokoro")
@@ -507,7 +535,7 @@ def main() -> None:
     while True:
         conn, _ = server.accept()
         try:
-            if job := read_job(conn, args.speed):
+            if job := read_job(conn, args.speed_file, args.speed):
                 jobs.put(job)
         except OSError:
             conn.close()
