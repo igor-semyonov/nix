@@ -72,7 +72,7 @@ class Job:
 
 
 def normalize(text: str) -> str:
-    # OCR and copied prose break lines mid-sentence. KPipeline splits on newlines, so a
+    # OCR and copied prose break lines mid-sentence. Both engines split on newlines, so a
     # stray one becomes a chunk boundary with a sentence-final cadence.
     text = re.sub(r"(\w)-\n(\w)", r"\1\2", text)
     text = re.sub(r"[ \t]*\n(?![ \t]*\n)[ \t]*", " ", text)
@@ -393,7 +393,8 @@ def speak(job: Job, engine: "Kokoro | Voxin", pw_cat: str) -> None:
         except BaseException as e:  # noqa: BLE001 -- forwarded to the client
             put(e)
 
-    threading.Thread(target=synth, daemon=True).start()
+    synth_thread = threading.Thread(target=synth, daemon=True)
+    synth_thread.start()
 
     player = None
     try:
@@ -440,6 +441,10 @@ def speak(job: Job, engine: "Kokoro | Voxin", pw_cat: str) -> None:
                 player.stdin.close()
             except BrokenPipeError:
                 pass
+        # After the kill, so speech stops at once. The engine is not reentrant (one ECI
+        # handle per voice, one model): the cancelled render must finish its current
+        # sentence before the next job starts one.
+        synth_thread.join()
 
 
 def valid_speed(s: str) -> float:

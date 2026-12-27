@@ -1,5 +1,5 @@
-IMAGE=$(mktemp --suffix=.tif)
-TEXT=${IMAGE}.txt
-spectacle -nbro "$IMAGE"
-tesseract -l eng "$IMAGE" "$IMAGE" # tesseract adds .txt to the output file
-cat "$TEXT" | tts
+image=$(mktemp --suffix=.tif)
+trap 'rm -f "$image" "$image.txt"' EXIT
+spectacle -nbro "$image"
+tesseract -l eng "$image" "$image" # writes $image.txt
+tts <"$image.txt"

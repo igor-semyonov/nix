@@ -1,4 +1,4 @@
-"""`tts [SPEED]`: speak stdin via the Kokoro daemon. Blocks until spoken; killing it cancels."""
+"""`tts [SPEED]`: speak stdin via tts_server.py. Blocks until spoken; killing it cancels."""
 
 import os
 import socket

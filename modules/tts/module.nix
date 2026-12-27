@@ -55,7 +55,7 @@
       runtimeInputs =
         [
           cfg.wine-package
-          pkgs.python314
+          pkgs.python3
           pkgs.util-linux
         ]
         ++ lib.optional cfg.headless pkgs.xvfb-run;
@@ -137,7 +137,7 @@
     };
   in {
     options.igix.tts = {
-      enable = lib.mkEnableOption "Enable TTS" // {default = true;};
+      enable = lib.mkEnableOption "`tts` and its hotkey helpers" // {default = true;};
       backend = lib.mkOption {
         type = lib.types.enum ["wine" "neural" "voxin"];
         default = "voxin";
@@ -333,10 +333,11 @@
         };
         systemd.user.services.tts = {
           description = "TTS daemon (${cfg.backend})";
-          environment.HF_HUB_OFFLINE = "1";
-          # 24 kHz (kokoro) and 22.05 kHz (voxin) are not rates any DAC here clocks, so neither appears in
-          # igix.sound.allowedRates and speech cannot trigger a DAC retune -- a retune's
-          # suspend/resume ate the opening words under the wine setup.
+          # Every model is a store path; never let huggingface_hub reach the network.
+          environment = lib.optionalAttrs (cfg.backend == "neural") {HF_HUB_OFFLINE = "1";};
+          # 24 kHz (kokoro) and 22.05 kHz (voxin) are not rates any DAC here clocks, so
+          # neither appears in igix.sound.allowedRates and speech cannot trigger a DAC
+          # retune -- a retune's suspend/resume ate the opening words under the wine setup.
           serviceConfig = {
             ExecStart = "${python}/bin/python3 -I ${./tts_server.py} ${engineArgs} --speed ${toString cfg.speed} --speed-file %E/tts-speed-factor --${lib.optionalString (!cfg.expandDates) "no-"}expand-dates --pw-cat ${pkgs.pipewire}/bin/pw-cat";
             Restart = "on-failure";

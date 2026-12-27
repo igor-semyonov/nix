@@ -1,23 +1,17 @@
-# shellcheck disable=SC1078
-tts_speed=''${1:-8}
-# shellcheck disable=SC1009
-text="''$(</dev/stdin)"
+tts_speed=${1:-8}
+text=$(</dev/stdin)
 
 export WINEARCH=win32
 export WINEPREFIX=$HOME/.wine32-tts
 
-text=$(echo "$text" | python3 -c "
-    import sys, unicodedata
-    text = sys.stdin.read()
-    # Normalize to decompose characters and diacritics, then drop non-ASCII
-    transliterated = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode('ascii')
-    sys.stdout.write(transliterated)
-    ")
-# text=$(echo "$text" | iconv -f utf-8 -t ascii//translit//IGNORE)
-# text=$(echo "$text" | tr -d "<>")
-text=''${text//>/rangle}
-text=''${text//</langle}
-text=" ${text}" # Preppending a space fixes some pronunciation
+# ZiraPro is English-only: decompose diacritics, then drop anything still non-ASCII.
+text=$(printf '%s' "$text" | python3 -c '
+import sys, unicodedata
+sys.stdout.write(unicodedata.normalize("NFKD", sys.stdin.read()).encode("ascii", "ignore").decode())
+')
+text=${text//>/rangle}
+text=${text//</langle}
+text=" ${text}" # A leading space fixes the first word's pronunciation.
 
 # Deliberately NO `-fr`: the voice stays at its native 16kHz. Forcing 44.1k to match the
 # graph looked like a free win -- pipewire would resample nothing -- but it put speech on a
@@ -56,4 +50,4 @@ if [[ -n $prev ]] && exec 7<"$prev"; then
     exec 7<&-
 fi 2>/dev/null
 
-echo "$text" | wine 'C:\balcon\balcon.exe' -i -n 'Microsoft Server Speech Text to Speech Voice (en-US, ZiraPro)' -s "$tts_speed" &>/dev/null 9>&-
+printf '%s\n' "$text" | wine 'C:\balcon\balcon.exe' -i -n 'Microsoft Server Speech Text to Speech Voice (en-US, ZiraPro)' -s "$tts_speed" &>/dev/null 9>&-
