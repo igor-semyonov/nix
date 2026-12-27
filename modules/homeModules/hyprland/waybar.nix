@@ -1,6 +1,8 @@
 {...}: {
   flake.homeModules.waybar = {...}: {
-    # Install and configure waybar via home-manager module
+    # The stylesheet below is the whole theme.
+    stylix.targets.waybar.enable = false;
+
     programs.waybar = {
       enable = true;
       settings = {
@@ -30,12 +32,12 @@
 
           modules-right = [
             "privacy"
-            "custom/recorder"
-            "hyprland/language"
             "tray"
+            "network"
             "bluetooth"
             "pulseaudio"
             "pulseaudio#microphone"
+            "custom/power"
             # "battery"
           ];
 
@@ -113,10 +115,6 @@
             interval = 1;
           };
 
-          "hyprland/language" = {
-            format = "{short}";
-          };
-
           "hyprland/workspaces" = {
             all-outputs = true;
             format = "{name}";
@@ -177,7 +175,10 @@
           temperature = {
             interval = 10;
             tooltip = false;
-            hwmon-path = "/sys/class/hwmon/hwmon1/temp1_input";
+            # k10temp (AMD Tctl) by PCI address: hwmonN numbering varies between boots,
+            # and hwmon1 here is an NVMe drive.
+            hwmon-path-abs = "/sys/devices/pci0000:00/0000:00:18.3/hwmon";
+            input-filename = "temp1_input";
             critical-threshold = 82;
             format-critical = "{icon} {temperatureC}°C";
             format = "󰈸 {temperatureC}°C";
@@ -185,6 +186,22 @@
 
           tray = {
             spacing = 20;
+          };
+
+          network = {
+            format-wifi = "󰤨 {signalStrength}%";
+            format-ethernet = "󰈀";
+            format-disconnected = "󰤭";
+            tooltip-format = "{ifname} {ipaddr}/{cidr}\n {bandwidthDownBytes}  {bandwidthUpBytes}";
+            tooltip-format-wifi = "{essid} {signalStrength}%\n{ipaddr}/{cidr}\n {bandwidthDownBytes}  {bandwidthUpBytes}";
+            on-click = "nm-connection-editor";
+            interval = 2;
+          };
+
+          "custom/power" = {
+            format = "⏻";
+            tooltip = false;
+            on-click = "power-menu";
           };
 
           "custom/notification" = {
@@ -207,19 +224,16 @@
             on-click-right = "swaync-client -d -sw";
             escape = true;
           };
-
-          "custom/recorder" = {
-            format = "";
-            tooltip = false;
-            return-type = "json";
-            exec = "echo '{\"class\": \"recording\"}'";
-            exec-if = "pgrep wf-recorder";
-            interval = 1;
-            on-click = "screen-recorder";
-          };
         };
       };
       style = ''
+        @define-color orange #e8590c;
+        @define-color ember #a63a00;
+        @define-color cream #fff1e0;
+        @define-color purple #7b2cbf;
+        @define-color violet #c77dff;
+        @define-color night #240046;
+
         * {
           font-family: "JetBrainsMono Nerd Font";
           font-weight: bold;
@@ -232,55 +246,28 @@
         }
 
         window#waybar {
-          background: rgba(0, 0, 0, 0);
+          background: transparent;
         }
 
-        window#waybar.hidden {
-          opacity: 0.5;
+        .modules-left,
+        .modules-center,
+        .modules-right {
+          background: linear-gradient(180deg, @orange, @ember);
+          border: 3px solid @purple;
+          border-radius: 14px;
+          padding: 6px 0px;
+          box-shadow: 0px 0px 8px 2px alpha(@violet, 0.6);
         }
 
         tooltip {
-          background: #24273A;
-          border-radius: 8px;
+          background: @night;
+          border: 2px solid @orange;
+          border-radius: 10px;
         }
 
         tooltip label {
-          color: #cad3f5;
-          margin-right: 5px;
-          margin-left: 5px;
-        }
-
-        .modules-right,
-        .modules-center,
-        .modules-left {
-          background-color: rgba(0, 0, 0, 0.6);
-          border: 0px solid #b4befe;
-          border-radius: 8px;
-        }
-
-        #workspaces button {
-          padding: 2px;
-          color: #6e738d;
-          margin-right: 5px;
-        }
-
-        #workspaces button.active {
-          color: #dfdfdf;
-          border-radius: 3px 3px 3px 3px;
-        }
-
-        #workspaces button.focused {
-          color: #d8dee9;
-        }
-
-        #workspaces button.urgent {
-          color: #ed8796;
-          border-radius: 8px;
-        }
-
-        #workspaces button:hover {
-          color: #dfdfdf;
-          border-radius: 3px;
+          color: @cream;
+          margin: 0px 5px;
         }
 
         #backlight,
@@ -289,35 +276,77 @@
         #clock,
         #cpu,
         #custom-notification,
-        #custom-recorder,
-        #language,
+        #custom-power,
         #memory,
+        #network,
         #privacy,
         #pulseaudio,
         #temperature,
         #tray,
         #workspaces {
-          color: #dfdfdf;
-          padding: 0px 10px;
+          color: @cream;
+          padding: 2px 10px;
           border-radius: 8px;
         }
 
-        #temperature.critical {
-          background-color: #ff0000;
+        #bluetooth:hover,
+        #clock:hover,
+        #custom-notification:hover,
+        #network:hover,
+        #pulseaudio:hover {
+          background: alpha(@night, 0.35);
+        }
+
+        #workspaces button {
+          padding: 2px;
+          margin: 2px 4px;
+          color: alpha(@cream, 0.6);
+          border-radius: 8px;
+        }
+
+        #workspaces button.active {
+          color: @cream;
+          background: @purple;
+          box-shadow: inset 0px 0px 0px 2px @violet;
+        }
+
+        #workspaces button.urgent {
+          color: @night;
+          background: @violet;
+        }
+
+        #workspaces button:hover {
+          color: @night;
+          background: @violet;
+        }
+
+        #custom-power {
+          color: @violet;
+          font-size: 130%;
+        }
+
+        #custom-power:hover {
+          color: @cream;
+          background: @purple;
+        }
+
+        #pulseaudio.muted,
+        #pulseaudio.source-muted,
+        #network.disconnected,
+        #bluetooth.off {
+          color: alpha(@cream, 0.45);
         }
 
         @keyframes blink {
           to {
-            color: #000000;
+            background: @violet;
+            color: @night;
           }
         }
 
-        #taskbar button.active {
-          background-color: #7f849c;
-        }
-
+        #temperature.critical,
         #battery.critical:not(.charging) {
-          color: #f53c3c;
+          background: @purple;
           animation-name: blink;
           animation-duration: 0.5s;
           animation-timing-function: linear;
@@ -325,12 +354,12 @@
           animation-direction: alternate;
         }
 
-        #custom-recorder {
-          color: #ff2800;
+        #privacy {
+          color: @violet;
         }
 
-        #privacy {
-          color: #f5a97f;
+        #tray > .needs-attention {
+          background: @purple;
         }
       '';
     };

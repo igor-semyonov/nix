@@ -11,6 +11,7 @@
   nixosHomeManagerModule = true;
   groups = {"i2c" = {};};
   homeModules = [
+    self.homeModules.hyprland
     self.homeModules.dropbox
     self.homeModules.mangohud
     {igix.mangohud.enable = true;}
@@ -85,6 +86,7 @@
     }
     secrets
     igix-desktop
+    hyprland
 
     programs-steam
     programs-prism-launcher

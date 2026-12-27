@@ -1,5 +1,12 @@
-{inputs, ...}: {
-  flake.nixosModules.hyprland = {pkgs, ...}: {
+{
+  flake.nixosModules.hyprland = {
+    pkgs,
+    lib,
+    config,
+    ...
+  }: let
+    plasma = config.services.desktopManager.plasma6.enable;
+  in {
     # Enable GDM display manager
     # services.displayManager.gdm.enable = true;
 
@@ -12,29 +19,19 @@
       powerOnBoot = true;
     };
 
-    # Enable Bluetooth support
-    services.blueman.enable = true;
+    # Plasma has Bluedevil; two agents would both answer pairing requests.
+    services.blueman.enable = lib.mkIf (!plasma) true;
 
-    # Enable Hyprland
-    programs.hyprland = {
-      enable = true;
-      package =
-        inputs.hyprland.packages.${
-          pkgs.stdenv.hostPlatform.system
-        }.hyprland;
-      portalPackage =
-        inputs.hyprland.packages.${
-          pkgs.stdenv.hostPlatform.system
-        }.xdg-desktop-portal-hyprland;
-    };
+    # nixpkgs' Hyprland rather than the upstream flake: hyprlandPlugins are built
+    # against it, so plugins always match, and it comes from the binary cache.
+    programs.hyprland.enable = true;
 
-    # Enable security services
-    services.gnome.gnome-keyring.enable = true;
     security.polkit.enable = true;
-    security.pam.services = {
-      hyprlock = {};
-      gdm.enableGnomeKeyring = true;
-    };
+    security.pam.services.hyprlock = {};
+    # Next to Plasma, KWallet already provides the secret service; a second one
+    # from gnome-keyring would race it for org.freedesktop.secrets.
+    services.gnome.gnome-keyring.enable = lib.mkIf (!plasma) true;
+    security.pam.services.gdm.enableGnomeKeyring = lib.mkIf (!plasma) true;
 
     # List of Hyprland specific packages
     environment.systemPackages = with pkgs; [
@@ -51,13 +48,13 @@
       grim
       hypridle
       hyprlock
-      hyprpaper
       hyprpicker
       libnotify
       networkmanagerapplet
       pamixer
       slurp
-      wf-recorder
+      swaynotificationcenter
+      wl-clipboard
       wlr-randr
       wlsunset
       anyrun

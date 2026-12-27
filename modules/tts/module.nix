@@ -186,6 +186,18 @@
       runtimeInputs = [tts ocr pkgs.kdePackages.spectacle];
       text = builtins.readFile ./tts-region.sh;
     };
+    # Hyprland variants: grim and slurp capture through its own screencopy protocol
+    # instead of KDE's spectacle.
+    tts-screen-hypr = pkgs.writeShellApplication {
+      name = "tts-screen-hypr";
+      runtimeInputs = [tts ocr pkgs.grim];
+      text = builtins.readFile ./tts-screen-hypr.sh;
+    };
+    tts-region-hypr = pkgs.writeShellApplication {
+      name = "tts-region-hypr";
+      runtimeInputs = [tts ocr pkgs.grim pkgs.slurp];
+      text = builtins.readFile ./tts-region-hypr.sh;
+    };
   in {
     options.igix.tts = {
       enable = lib.mkEnableOption "`tts` and its hotkey helpers" // {default = true;};
@@ -334,6 +346,8 @@
             tts-selection
             tts-screen
             tts-region
+            tts-screen-hypr
+            tts-region-hypr
             ocr
           ];
       }
