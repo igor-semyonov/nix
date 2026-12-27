@@ -351,7 +351,10 @@
         services.speechd.config = ''
           LogLevel 3
           LogDir "default"
-          DefaultVolume 100
+          # Upstream's 100 is ECI volume 100 under voxin: ~6 dB over the voices' default
+          # of 80, which `tts` uses, and it clips. The module maps -100..0 onto ECI 0..90,
+          # so -11 is ECI 80.
+          DefaultVolume -11
           ${lib.optionalString (cfg.voxin.speechDispatcherSpeed != null) "DefaultRate ${toString (speechdRate cfg.voxin.speechDispatcherSpeed)}"}
           SymbolsPreproc "char"
           SymbolsPreprocFile "gender-neutral.dic"
