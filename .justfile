@@ -71,3 +71,7 @@ nh:
 
 nh-home:
     nh home switch . --cores {{ nproc }} --max-jobs {{ nproc }}
+
+# Hyprland nested in the current session, live-reloading the working tree's config
+hypr target_hostname=actual_hostname:
+    nix run .#hyprland-{{ target_hostname }} -- modules/homeModules/hyprland

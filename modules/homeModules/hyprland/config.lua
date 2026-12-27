@@ -1,5 +1,5 @@
 -- Hyprland config. Loaded by the home-manager-generated hyprland.lua, after the
--- plugins in `wayland.windowManager.hyprland.plugins`.
+-- plugins in `wayland.windowManager.hyprland.plugins`, or by nested.nix.
 
 local mainMod = "SUPER"
 local configHome = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
@@ -12,11 +12,17 @@ hl.monitor({ output = "", mode = "preferred", position = "0x0", scale = 1 })
 
 -- Started here rather than as systemd user services: those bind to
 -- graphical-session.target, which Plasma sessions also reach.
+-- A nested test session (`nix run .#hyprland-<host>`) skips everything that
+-- would act on, or clash over D-Bus with, the host session.
+local nested = os.getenv("IGIX_HYPR_NESTED") ~= nil
 hl.on("hyprland.start", function()
+	hl.exec_cmd("waybar")
+	if nested then
+		return
+	end
 	hl.exec_cmd("hypridle")
 	hl.exec_cmd("nm-applet --indicator")
 	hl.exec_cmd("swaync")
-	hl.exec_cmd("waybar")
 	hl.exec_cmd("kdeconnect-indicator")
 	hl.exec_cmd("cryptomator")
 end)
@@ -122,9 +128,20 @@ local function zoom(delta)
 	end
 end
 
-local function toggleLayout()
-	local layout = hl.get_config("general.layout") == "master" and "dwindle" or "master"
-	hl.config({ general = { layout = layout } })
+local layouts = { "master", "dwindle", "scrolling", "monocle" }
+local function cycleLayout()
+	local current = hl.get_config("general.layout")
+	local nextLayout = layouts[1]
+	for i, l in ipairs(layouts) do
+		if l == current then
+			nextLayout = layouts[i % #layouts + 1]
+			break
+		end
+	end
+	hl.config({ general = { layout = nextLayout } })
+	hl.exec_cmd(
+		"notify-send -t 1500 -h string:x-canonical-private-synchronous:hypr-layout 'Layout' '" .. nextLayout .. "'"
+	)
 end
 
 local invertShader = configHome .. "/hypr/shaders/invert.frag"
@@ -164,8 +181,8 @@ hl.bind("CTRL + SHIFT + " .. mainMod .. " + C", exec("tts-region-hypr"))
 hl.bind("CTRL + ALT + SHIFT + " .. mainMod .. " + C", exec("tts-stop"))
 
 -- Zoom and inversion; Ctrl+Alt+I and Meta+Ctrl+I as in Plasma
-hl.bind("CTRL + " .. mainMod .. " + mouse_up", zoom(-0.25))
-hl.bind("CTRL + " .. mainMod .. " + mouse_down", zoom(0.25))
+hl.bind("CTRL + " .. mainMod .. " + mouse_up", zoom(0.25))
+hl.bind("CTRL + " .. mainMod .. " + mouse_down", zoom(-0.25))
 hl.bind(mainMod .. " + minus", zoom(-0.5))
 hl.bind(mainMod .. " + equal", zoom(0.5))
 hl.bind(mainMod .. " + escape", zoom(-100))
@@ -188,6 +205,11 @@ hl.bind(mainMod .. " + l", hl.dsp.focus({ direction = "right" }))
 hl.bind(mainMod .. " + k", hl.dsp.focus({ direction = "up" }))
 hl.bind(mainMod .. " + j", hl.dsp.focus({ direction = "down" }))
 
+hl.bind(mainMod .. " + ALT + h", hl.dsp.window.swap({ direction = "left" }))
+hl.bind(mainMod .. " + ALT + l", hl.dsp.window.swap({ direction = "right" }))
+hl.bind(mainMod .. " + ALT + k", hl.dsp.window.swap({ direction = "up" }))
+hl.bind(mainMod .. " + ALT + j", hl.dsp.window.swap({ direction = "down" }))
+
 hl.bind(mainMod .. " + SHIFT + h", hl.dsp.window.resize({ x = -50, y = 0, relative = true }))
 hl.bind(mainMod .. " + SHIFT + l", hl.dsp.window.resize({ x = 50, y = 0, relative = true }))
 hl.bind(mainMod .. " + SHIFT + k", hl.dsp.window.resize({ x = 0, y = -50, relative = true }))
@@ -197,7 +219,7 @@ hl.bind(mainMod .. " + mouse:272", hl.dsp.window.drag(), { mouse = true })
 hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
 -- Layouts
-hl.bind(mainMod .. " + CTRL + L", toggleLayout)
+hl.bind(mainMod .. " + CTRL + L", cycleLayout)
 hl.bind(mainMod .. " + n", hl.dsp.layout("swapwithmaster"))
 hl.bind(mainMod .. " + Return", hl.dsp.layout("swapwithmaster"))
 hl.bind(mainMod .. " + R", hl.dsp.layout("orientationcycle"))
