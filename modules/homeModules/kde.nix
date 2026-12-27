@@ -82,6 +82,11 @@
           key = "Ctrl+Meta+Shift+C";
           command = "tts-region";
         };
+        tts-stop = {
+          name = "TTS Stop";
+          key = "Ctrl+Alt+Shift+Meta+C";
+          command = "tts-stop";
+        };
         zoom-toggle = {
           name = "Zoom to Factor";
           key = "Ctrl+Meta+Esc";

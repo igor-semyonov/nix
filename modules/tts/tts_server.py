@@ -10,10 +10,13 @@ it changes without a rebuild or restart; otherwise `--speed`.
 
 Protocol: the client sends `<speed>\n<text>` and shuts down its write side. The server
 replies `ok\n` or `error: ...\n` once the request has been spoken, or drops it unspoken
-if the client hangs up first -- killing `tts` is how speech is cancelled.
+if the client hangs up first -- killing `tts` cancels that request. A request whose first
+line is `stop` (`tts --stop`) cancels the one speaking and everything queued; those reply
+`stopped\n`.
 """
 
 import argparse
+import fcntl
 import os
 import queue
 import re
@@ -29,6 +32,7 @@ from xml.sax.saxutils import escape
 from num2words import num2words
 
 SD_LISTEN_FDS_START = 3
+PIPE_BYTES = 16384
 SENTENCE = re.compile(r"(?<=[.!?…])\s+|\n+")
 CYRILLIC = re.compile(r"[\u0400-\u052F]")
 LATIN = re.compile(r"[A-Za-z\u00C0-\u024F]")
@@ -44,6 +48,8 @@ ISO = re.compile(
 KOKORO_PAD = "... ... "
 KOKORO_LEAD_S = 0.08
 MONTHS_EN = "January February March April May June July August September October November December".split()
+# Bumped by `stop`; a job accepted before the current value is cancelled.
+stop_epoch = 0
 MONTHS_RU = "января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
 
 
@@ -53,9 +59,13 @@ class Job:
     speed: float
     text: str
     hup: threading.Event = field(default_factory=threading.Event)
+    epoch: int = field(default_factory=lambda: stop_epoch)
+
+    def stopped(self) -> bool:
+        return self.epoch < stop_epoch
 
     def hung_up(self) -> bool:
-        if self.conn.fileno() < 0:
+        if self.conn.fileno() < 0 or self.stopped():
             self.hup.set()
         if not self.hup.is_set():
             p = select.poll()
@@ -132,14 +142,20 @@ def expand_dates(text: str, lang: str) -> str:
         if not (1 <= mo <= 12 and 1 <= d <= 31):
             return m[0]
         h, mi, sec = (int(g) if g else None for g in (m[4], m[5], m[6]))
-        if h is not None and not (h <= 23 and mi is not None and mi <= 59 and (sec or 0) <= 60):
+        if h is not None and not (
+            h <= 23 and mi is not None and mi <= 59 and (sec or 0) <= 60
+        ):
             return m[0]
         if lang == "en":
             out = f"{MONTHS_EN[mo - 1]} {num2words(d, to='ordinal')}, {num2words(y, to='year')}"
             if h is not None:
                 assert mi is not None
                 hm = num2words(h)
-                hm += " hundred" if mi == 0 and h else (f" oh {num2words(mi)}" if mi < 10 else f" {num2words(mi)}")
+                hm += (
+                    " hundred"
+                    if mi == 0 and h
+                    else (f" oh {num2words(mi)}" if mi < 10 else f" {num2words(mi)}")
+                )
                 out += f", {hm}"
                 if sec:
                     out += f" and {num2words(sec)} second{'s' if sec != 1 else ''}"
@@ -185,7 +201,9 @@ class Kokoro:
         # CUDA where torch was built with it and a GPU is present.
         device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"tts: kokoro on {device}", file=sys.stderr)
-        model = KModel(repo_id="hexgrad/Kokoro-82M", config=args.config, model=args.model)
+        model = KModel(
+            repo_id="hexgrad/Kokoro-82M", config=args.config, model=args.model
+        )
         self.kokoro = KPipeline(
             lang_code="a", repo_id="hexgrad/Kokoro-82M", model=model.to(device).eval()
         )
@@ -217,17 +235,25 @@ class Kokoro:
         for sent in SENTENCE.split(text):
             if not re.search(r"\w", sent):
                 continue
-            for i, r in enumerate(self.kokoro(KOKORO_PAD + sent.strip(), voice=self.voice, speed=speed)):
+            for i, r in enumerate(
+                self.kokoro(KOKORO_PAD + sent.strip(), voice=self.voice, speed=speed)
+            ):
                 if r.audio is None:
                     continue
                 audio = r.audio.cpu().numpy().astype(np.float32)
                 if i == 0:
                     start = next(
-                        (t.start_ts for t in r.tokens or [] if t.start_ts is not None and re.search(r"\w", t.text)),
+                        (
+                            t.start_ts
+                            for t in r.tokens or []
+                            if t.start_ts is not None and re.search(r"\w", t.text)
+                        ),
                         None,
                     )
                     if start is not None:
-                        audio = audio[max(0, int((start - KOKORO_LEAD_S) * self.rate)) :]
+                        audio = audio[
+                            max(0, int((start - KOKORO_LEAD_S) * self.rate)) :
+                        ]
                 yield audio.tobytes()
 
     def _silero(self, text: str, speed: float) -> Iterator[bytes]:
@@ -267,7 +293,16 @@ class Voxin:
     fmt, width = "s16", 2
     # (ECI speed unit, rate relative to unit 20, the voices' natural default). Measured on
     # Zoe and Katya, which follow the same curve; Zoe stops getting faster past ~140.
-    SPEED_CURVE = [(0, 0.5), (10, 0.75), (20, 1.0), (50, 1.75), (80, 2.47), (100, 2.97), (120, 3.49), (140, 3.82)]
+    SPEED_CURVE = [
+        (0, 0.5),
+        (10, 0.75),
+        (20, 1.0),
+        (50, 1.75),
+        (80, 2.47),
+        (100, 2.97),
+        (120, 3.49),
+        (140, 3.82),
+    ]
     ECI_INPUT_TYPE, ECI_SPEED, ECI_WAVEFORM, ECI_PROCESSED = 1, 6, 0, 1
 
     def __init__(self, args: argparse.Namespace) -> None:
@@ -278,13 +313,23 @@ class Voxin:
 
         class Vox(C.Structure):
             _fields_ = [
-                ("id", C.c_uint32), ("name", C.c_char * 128), ("lang", C.c_char * 128),
-                ("variant", C.c_char * 128), ("rate", C.c_uint32), ("size", C.c_uint32),
-                ("charset", C.c_char * 128), ("gender", C.c_int), ("age", C.c_int),
-                ("multilang", C.c_char * 128), ("quality", C.c_char * 128), ("tts_id", C.c_uint32),
+                ("id", C.c_uint32),
+                ("name", C.c_char * 128),
+                ("lang", C.c_char * 128),
+                ("variant", C.c_char * 128),
+                ("rate", C.c_uint32),
+                ("size", C.c_uint32),
+                ("charset", C.c_char * 128),
+                ("gender", C.c_int),
+                ("age", C.c_int),
+                ("multilang", C.c_char * 128),
+                ("quality", C.c_char * 128),
+                ("tts_id", C.c_uint32),
             ]
 
-        self.callback_t = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.c_long, C.c_void_p)
+        self.callback_t = C.CFUNCTYPE(
+            C.c_int, C.c_void_p, C.c_int, C.c_long, C.c_void_p
+        )
         lib.voxGetVoices.argtypes = [C.POINTER(Vox), C.POINTER(C.c_uint)]
         lib.eciNewEx.argtypes, lib.eciNewEx.restype = [C.c_int], C.c_void_p
         lib.eciSetParam.argtypes = [C.c_void_p, C.c_int, C.c_int]
@@ -303,7 +348,9 @@ class Voxin:
 
         def pick(name: str):
             if (v := by_name.get(name.lower())) is None:
-                sys.exit(f"tts: no voxin voice {name!r}; installed: {', '.join(v.name.decode() for v in found)}")
+                sys.exit(
+                    f"tts: no voxin voice {name!r}; installed: {', '.join(v.name.decode() for v in found)}"
+                )
             return v
 
         chosen = {"en": pick(args.voxin_en)}
@@ -314,7 +361,10 @@ class Voxin:
         self.rate = chosen["en"].rate
         self.expand = args.expand_dates
         self.voices = {lang: self._open(v) for lang, v in chosen.items()}
-        print(f"tts: voxin {', '.join(f'{k}={v.name.decode()}' for k, v in chosen.items())}", file=sys.stderr)
+        print(
+            f"tts: voxin {', '.join(f'{k}={v.name.decode()}' for k, v in chosen.items())}",
+            file=sys.stderr,
+        )
 
     def _open(self, vox) -> dict:
         C, lib = self.C, self.lib
@@ -406,19 +456,35 @@ def speak(job: Job, engine: "Kokoro | Voxin", pw_cat: str) -> None:
                 # chunk renders.
                 player = subprocess.Popen(
                     [
-                        pw_cat, "--playback", "--raw", "--format", engine.fmt,
-                        "--rate", str(engine.rate), "--channels", "1",
-                        "--media-role", "Accessibility",
-                        "-P", "{ media.name = tts application.name = tts }",
+                        pw_cat,
+                        "--playback",
+                        "--raw",
+                        "--format",
+                        engine.fmt,
+                        "--rate",
+                        str(engine.rate),
+                        "--channels",
+                        "1",
+                        "--media-role",
+                        "Accessibility",
+                        "-P",
+                        "{ media.name = tts application.name = tts }",
                         "-",
                     ],
                     stdin=subprocess.PIPE,
+                    bufsize=0,
                 )
+                # Unbuffered, and a pipe of a few blocks rather than the 64 KiB default:
+                # otherwise writes run ~1.5 s ahead of playback, and a cancel is only
+                # noticed once one of them unblocks.
+                fcntl.fcntl(player.stdin, fcntl.F_SETPIPE_SZ, PIPE_BYTES)
             assert player.stdin is not None
             for i in range(0, len(item), block):
                 if job.hung_up():
                     return
-                player.stdin.write(item[i : i + block])
+                rest = memoryview(item)[i : i + block]
+                while rest:
+                    rest = rest[player.stdin.write(rest) :]
         if player is not None:
             assert player.stdin is not None
             player.stdin.close()
@@ -469,17 +535,30 @@ def default_speed(path: str | None, fallback: float) -> float:
     try:
         return valid_speed(s)
     except ValueError:
-        print(f"tts: ignoring {path}: want one number in (0, 10], got {s!r}", file=sys.stderr)
+        print(
+            f"tts: ignoring {path}: want one number in (0, 10], got {s!r}",
+            file=sys.stderr,
+        )
         return fallback
 
 
-def read_job(conn: socket.socket, speed_file: str | None, fallback: float) -> Job | None:
+def read_job(
+    conn: socket.socket, speed_file: str | None, fallback: float
+) -> Job | None:
+    global stop_epoch
     data = b""
     while chunk := conn.recv(65536):
         data += chunk
     head, _, body = data.decode(errors="replace").partition("\n")
+    if head.strip() == "stop":
+        stop_epoch += 1
+        Job(conn, 0, "").reply("ok\n")
+        conn.close()
+        return None
     try:
-        speed = valid_speed(head) if head.strip() else default_speed(speed_file, fallback)
+        speed = (
+            valid_speed(head) if head.strip() else default_speed(speed_file, fallback)
+        )
     except ValueError:
         Job(conn, 0, "").reply(f"error: bad speed {head!r}\n")
         conn.close()
@@ -495,10 +574,16 @@ def read_job(conn: socket.socket, speed_file: str | None, fallback: float) -> Jo
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--engine", choices=["kokoro", "voxin"], required=True)
-    ap.add_argument("--speed", type=float, required=True, help="default when --speed-file is absent")
-    ap.add_argument("--speed-file", help="file holding the default speed; reread per request")
+    ap.add_argument(
+        "--speed", type=float, required=True, help="default when --speed-file is absent"
+    )
+    ap.add_argument(
+        "--speed-file", help="file holding the default speed; reread per request"
+    )
     ap.add_argument("--pw-cat", required=True)
-    ap.add_argument("--expand-dates", action=argparse.BooleanOptionalAction, default=True)
+    ap.add_argument(
+        "--expand-dates", action=argparse.BooleanOptionalAction, default=True
+    )
     k = ap.add_argument_group("kokoro")
     k.add_argument("--config")
     k.add_argument("--model")
@@ -508,9 +593,15 @@ def main() -> None:
     v = ap.add_argument_group("voxin")
     v.add_argument("--libvoxin")
     v.add_argument("--voxin-en", help="voice name for Latin runs, e.g. Zoe-Ml")
-    v.add_argument("--voxin-ru", help="voice name for Cyrillic runs; omit to use the English voice")
+    v.add_argument(
+        "--voxin-ru", help="voice name for Cyrillic runs; omit to use the English voice"
+    )
     args = ap.parse_args()
-    need = ["config", "model", "voice"] if args.engine == "kokoro" else ["libvoxin", "voxin_en"]
+    need = (
+        ["config", "model", "voice"]
+        if args.engine == "kokoro"
+        else ["libvoxin", "voxin_en"]
+    )
     if missing := [f"--{n.replace('_', '-')}" for n in need if not getattr(args, n)]:
         ap.error(f"--engine {args.engine} needs {' '.join(missing)}")
 
@@ -525,15 +616,15 @@ def main() -> None:
     def worker() -> None:
         while True:
             job = jobs.get()
-            if job.hung_up():
-                job.conn.close()
-                continue
             try:
-                speak(job, engine, args.pw_cat)
+                if not job.hung_up():
+                    speak(job, engine, args.pw_cat)
             except Exception as e:  # noqa: BLE001 -- one bad request must not kill the daemon
                 print(f"tts: {e!r}", file=sys.stderr)
                 job.reply(f"error: {e}\n")
             finally:
+                if job.stopped():
+                    job.reply("stopped\n")
                 job.conn.close()
 
     threading.Thread(target=worker, daemon=True).start()

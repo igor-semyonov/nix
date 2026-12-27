@@ -249,6 +249,7 @@
           "$mainmod, escape, exec, ${zoom-py} out 100"
           "Ctrl Alt, I, exec, hyprctl getoption decoration:screen_shader |grep invert && hyprctl keyword decoration:screen_shader || hyprctl keyword decoration:screen_shader ~/.config/hypr/shaders/invert.frag"
           "CTRL SUPER, C, exec, tts-selection"
+          "CTRL ALT SHIFT SUPER, C, exec, tts-stop"
           "$mainmod SHIFT, Return, exec, alacritty"
           "$mainmod SHIFT, Return, exec, alacritty"
           # "$mainmod SHIFT, B, exec, brave"

@@ -50,6 +50,7 @@
     };
 
     # --- wine: balcon + ZiraPro in a prebuilt 32-bit prefix ---
+    tts-inner = pkgs.writeText "tts-inner.sh" (builtins.readFile ./tts.sh);
     tts-wine = pkgs.writeShellApplication {
       name = "tts";
       runtimeInputs =
@@ -64,7 +65,7 @@
       text =
         if cfg.headless
         then ''
-          exec xvfb-run -a ${pkgs.bash}/bin/bash ${pkgs.writeText "tts-inner.sh" (builtins.readFile ./tts.sh)} "$@"
+          exec xvfb-run -a ${pkgs.bash}/bin/bash ${tts-inner} "$@"
         ''
         else builtins.readFile ./tts.sh;
     };
@@ -120,6 +121,23 @@
       if wine
       then tts-wine
       else tts-daemon;
+    # Stops all speech: every queued and speaking `tts`, and speech-dispatcher's queue.
+    tts-stop = pkgs.writeShellApplication {
+      name = "tts-stop";
+      runtimeInputs = lib.optionals wine [cfg.wine-package pkgs.procps];
+      text =
+        (
+          if wine
+          then ''
+            # Waiting runs first, or each kill would just release the next in the queue.
+            pkill -f -- '${tts-wine}/bin/tts|${tts-inner}' || true
+            WINEPREFIX=$HOME/.wine32-tts wineserver -k || true
+          ''
+          else "${tts-daemon}/bin/tts --stop || true\n"
+        )
+        + lib.optionalString config.services.speechd.enable "${speechd}/bin/spd-say --cancel || true\n";
+    };
+
     tts-selection = pkgs.writeShellApplication {
       name = "tts-selection";
       runtimeInputs = [tts pkgs.wl-clipboard];
@@ -267,7 +285,7 @@
     config = lib.mkIf cfg.enable (lib.mkMerge [
       {
         environment.systemPackages =
-          [tts]
+          [tts tts-stop]
           ++ lib.optionals (!cfg.headless) [
             tts-selection
             tts-screen
