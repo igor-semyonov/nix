@@ -1,4 +1,4 @@
-{
+{inputs, ...}: {
   flake.nixosModules.programs-tts = {
     pkgs,
     lib,
@@ -8,23 +8,34 @@
   }: let
     cfg = config.igix.tts;
     wine = cfg.backend == "wine";
+    system = pkgs.stdenv.hostPlatform.system;
 
-    # --- neural: Kokoro (+ Silero for Cyrillic) behind a socket-activated daemon ---
+    # --- neural / voxin: one socket-activated daemon, tts_server.py, per engine ---
     kokoro = pkgs.callPackage ./_kokoro.nix {};
     silero = pkgs.callPackage ./_silero.nix {};
+    voxin = pkgs.callPackage ./_voxin.nix {inherit (cfg.voxin) voices;};
 
-    python = pkgs.python3.withPackages (ps: [
-      ps.kokoro
-      # misaki's G2P loads this; without it misaki tries to pip-install it at runtime.
-      ps.spacy-models.en_core_web_sm
-      ps.num2words
-    ]);
+    python =
+      if cfg.backend == "neural"
+      then
+        pkgs.python3.withPackages (ps: [
+          ps.kokoro
+          # misaki's G2P loads this; without it misaki tries to pip-install it at runtime.
+          ps.spacy-models.en_core_web_sm
+          ps.num2words
+        ])
+      else pkgs.python3.withPackages (ps: [ps.num2words]);
 
     voiceArgs =
       lib.concatMapStringsSep " " (name: "--voice ${kokoro.voices.${name}}:${toString cfg.voice.${name}}")
       (lib.attrNames cfg.voice);
 
-    tts-neural = pkgs.writeShellApplication {
+    engineArgs =
+      if cfg.backend == "neural"
+      then "--engine kokoro --config ${kokoro.config} --model ${kokoro.model} ${voiceArgs}${lib.optionalString cfg.russian.enable " --silero-model ${silero.ru} --silero-speaker ${cfg.russian.speaker}"}"
+      else "--engine voxin --libvoxin ${voxin}/lib/libvoxin.so.1 --voxin-en ${lib.escapeShellArg cfg.voxin.english}${lib.optionalString (cfg.voxin.russian != null) " --voxin-ru ${lib.escapeShellArg cfg.voxin.russian}"}";
+
+    tts-daemon = pkgs.writeShellApplication {
       name = "tts";
       text = ''exec ${pkgs.python3}/bin/python3 -I ${./tts_client.py} "$@"'';
     };
@@ -99,7 +110,7 @@
     tts =
       if wine
       then tts-wine
-      else tts-neural;
+      else tts-daemon;
     tts-selection = pkgs.writeShellApplication {
       name = "tts-selection";
       runtimeInputs = [tts pkgs.wl-clipboard];
@@ -119,8 +130,8 @@
     options.igix.tts = {
       enable = lib.mkEnableOption "Enable TTS" // {default = true;};
       backend = lib.mkOption {
-        type = lib.types.enum ["wine" "neural"];
-        default = "wine";
+        type = lib.types.enum ["wine" "neural" "voxin"];
+        default = "voxin";
         description = ''
           What `tts` speaks with.
 
@@ -129,6 +140,8 @@
             is cold.
           - `neural`: Kokoro (English) and Silero (Cyrillic runs) in a socket-activated
             user daemon. `tts SPEED` is a multiplier; see `speed`.
+          - `voxin`: purchased Cerence Vocalizer voices (see `voxin`) in the same daemon.
+            `tts SPEED` is a multiplier; see `speed`. x86_64-linux only.
         '';
       };
       headless = lib.mkOption {
@@ -190,7 +203,41 @@
       speed = lib.mkOption {
         type = lib.types.addCheck lib.types.number (s: s > 0 && s <= 10);
         default = 2.25;
-        description = "`neural` backend: default speaking rate multiplier; `tts SPEED` overrides it per call.";
+        description = ''
+          `neural` and `voxin` backends: default speaking rate multiplier; `tts SPEED`
+          overrides it per call. Under `voxin`, 1 is the voices' natural rate (about
+          190 wpm for Zoe) and anything past about 3.8 is clamped to the engine's maximum.
+        '';
+      };
+      expandDates = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          `neural` and `voxin` backends: read ISO 8601 dates and timestamps
+          (`2026-12-24T09:05:00Z`) as words in the run's language before synthesis.
+        '';
+      };
+
+      voxin = {
+        voices = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default = with inputs.voxin-voices.packages.${system}; [zoe-ml-premium katya-ml-high];
+          defaultText = lib.literalExpression "with inputs.voxin-voices.packages.\${system}; [zoe-ml-premium katya-ml-high]";
+          description = ''
+            Voxin tarballs to install. The runtime comes from the first; every tarball
+            contributes its voice.
+          '';
+        };
+        english = lib.mkOption {
+          type = lib.types.str;
+          default = "Zoe-Ml";
+          description = "Voice for Latin-script runs, by its Voxin name (`voxin-say -L`, case-insensitive).";
+        };
+        russian = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = "Katya-Ml";
+          description = "Voice for Cyrillic runs; null sends them to `english` as well.";
+        };
       };
     };
 
@@ -209,18 +256,30 @@
         systemd.services = lib.listToAttrs (map unitFor resolved);
       })
 
-      (lib.mkIf (!wine) {
+      (lib.mkIf (cfg.backend == "voxin") {
+        assertions = [
+          {
+            assertion = system == "x86_64-linux";
+            message = "igix.tts.backend = \"voxin\" is packaged for x86_64-linux only";
+          }
+        ];
+        environment.systemPackages = [voxin];
+      })
+
+      (lib.mkIf (cfg.backend == "neural") {
         assertions = [
           {
             assertion = cfg.voice != {} && lib.all (n: kokoro.voices ? ${n}) (lib.attrNames cfg.voice);
             message = "igix.tts.voice: every voice needs an entry in modules/tts/_kokoro.nix (have: ${toString (lib.attrNames kokoro.voices)})";
           }
         ];
+      })
 
-        # Socket-activated so the daemon (~2 GiB RSS) is only resident for users who have spoken
-        # since login, and warm for every request after the first.
+      (lib.mkIf (!wine) {
+        # Socket-activated so the daemon is only resident for users who have spoken since
+        # login (~2 GiB RSS under `neural`), and warm for every request after the first.
         systemd.user.sockets.tts = {
-          description = "Kokoro TTS socket";
+          description = "TTS socket";
           wantedBy = ["sockets.target"];
           socketConfig = {
             ListenStream = "%t/tts.sock";
@@ -228,13 +287,13 @@
           };
         };
         systemd.user.services.tts = {
-          description = "Kokoro TTS daemon";
+          description = "TTS daemon (${cfg.backend})";
           environment.HF_HUB_OFFLINE = "1";
-          # The 24 kHz output is not a rate any DAC here clocks, so it never appears in
+          # 24 kHz (kokoro) and 22.05 kHz (voxin) are not rates any DAC here clocks, so neither appears in
           # igix.sound.allowedRates and speech cannot trigger a DAC retune -- a retune's
           # suspend/resume ate the opening words under the wine setup.
           serviceConfig = {
-            ExecStart = "${python}/bin/python3 -I ${./tts_server.py} --config ${kokoro.config} --model ${kokoro.model} ${voiceArgs} --speed ${toString cfg.speed} --pw-cat ${pkgs.pipewire}/bin/pw-cat${lib.optionalString cfg.russian.enable " --silero-model ${silero.ru} --silero-speaker ${cfg.russian.speaker}"}";
+            ExecStart = "${python}/bin/python3 -I ${./tts_server.py} ${engineArgs} --speed ${toString cfg.speed} --${lib.optionalString (!cfg.expandDates) "no-"}expand-dates --pw-cat ${pkgs.pipewire}/bin/pw-cat";
             Restart = "on-failure";
           };
         };

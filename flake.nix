@@ -70,6 +70,13 @@
       url = "git+ssh://git@github.com/igor-semyonov/nix-secrets.git";
       flake = false;
     };
+    # Purchased Voxin voice tarballs (private). Only fetched on hosts with
+    # `igix.tts.backend = "voxin"`.
+    voxin-voices = {
+      url = "git+ssh://git@github.com/igor-semyonov/voxin-voices.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
 
     disko = {
       url = "github:nix-community/disko";

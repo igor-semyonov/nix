@@ -1,8 +1,9 @@
 """TTS daemon. Socket-activated by systemd; speaks requests from `tts` in FIFO order.
 
-Text is split into runs by script: Latin goes to Kokoro, Cyrillic to Silero. Both render
-at 24 kHz into one stream, so a mixed paragraph plays back in order without a gap per
-engine switch beyond each model's own leading/trailing silence.
+Text is split into runs by script and each run goes to that language's voice: with
+`--engine kokoro`, Latin to Kokoro and Cyrillic to Silero; with `--engine voxin`, to the
+configured English and Russian Vocalizer voices. An engine's voices share one sample
+format, so a mixed paragraph plays back in order as one stream.
 
 Protocol: the client sends `<speed>\n<text>` and shuts down its write side. The server
 replies `ok\n` or `error: ...\n` once the request has been spoken, or drops it unspoken
@@ -22,15 +23,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from xml.sax.saxutils import escape
 
-import numpy as np
-import torch
-from kokoro import KModel, KPipeline
 from num2words import num2words
 
-SAMPLE_RATE = 24000
-# One write is ~0.1 s of f32 mono, so a cancel takes effect within roughly the pipe buffer.
-BLOCK = SAMPLE_RATE // 10
 SD_LISTEN_FDS_START = 3
+SENTENCE = re.compile(r"(?<=[.!?…])\s+|\n+")
 CYRILLIC = re.compile(r"[\u0400-\u052F]")
 LATIN = re.compile(r"[A-Za-z\u00C0-\u024F]")
 # ISO 8601 / RFC 3339 date, optionally with time, fraction and zone. Bounded by non-digits
@@ -171,8 +167,21 @@ def ru_numbers(text: str) -> str:
     return re.sub(r"\d+(?:[.,]\d+)?", word, text)
 
 
-class Engines:
-    def __init__(self, args: argparse.Namespace, device: str) -> None:
+class Kokoro:
+    """Kokoro for Latin runs, Silero (if given) for Cyrillic; 24 kHz f32."""
+
+    rate, fmt, width = 24000, "f32", 4
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        # Imported here so the voxin backend's environment needs no torch.
+        global np, torch
+        import numpy as np
+        import torch
+        from kokoro import KModel, KPipeline
+
+        # CUDA where torch was built with it and a GPU is present.
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"tts: kokoro on {device}", file=sys.stderr)
         model = KModel(repo_id="hexgrad/Kokoro-82M", config=args.config, model=args.model)
         self.kokoro = KPipeline(
             lang_code="a", repo_id="hexgrad/Kokoro-82M", model=model.to(device).eval()
@@ -180,6 +189,7 @@ class Engines:
         # The voice stays on the CPU: KPipeline only accepts a CPU FloatTensor and moves
         # it to the model's device per call.
         self.voice = parse_voice(args.voice)
+        self.expand = args.expand_dates
         self.silero = None
         if args.silero_model:
             # A torch.package archive: loading it runs the pickled code it ships.
@@ -189,18 +199,19 @@ class Engines:
             self.silero.to(torch.device(device))
             self.speaker = args.silero_speaker
 
-    def render(self, text: str, speed: float) -> Iterator[np.ndarray]:
+    def render(self, text: str, speed: float) -> Iterator[bytes]:
         for lang, seg in segments(text):
-            seg = expand_dates(seg, lang)
+            if self.expand:
+                seg = expand_dates(seg, lang)
             if lang == "ru" and self.silero is not None:
                 yield from self._silero(seg, speed)
             else:
                 yield from self._kokoro(seg, speed)
 
-    def _kokoro(self, text: str, speed: float) -> Iterator[np.ndarray]:
+    def _kokoro(self, text: str, speed: float) -> Iterator[bytes]:
         # One inference per sentence, because the swallowed-first-word problem hits
         # every inference, and KPipeline's own chunking would leave later ones unpadded.
-        for sent in re.split(r"(?<=[.!?…])\s+|\n+", text):
+        for sent in SENTENCE.split(text):
             if not re.search(r"\w", sent):
                 continue
             for i, r in enumerate(self.kokoro(KOKORO_PAD + sent.strip(), voice=self.voice, speed=speed)):
@@ -213,28 +224,28 @@ class Engines:
                         None,
                     )
                     if start is not None:
-                        audio = audio[max(0, int((start - KOKORO_LEAD_S) * SAMPLE_RATE)) :]
-                yield audio
+                        audio = audio[max(0, int((start - KOKORO_LEAD_S) * self.rate)) :]
+                yield audio.tobytes()
 
-    def _silero(self, text: str, speed: float) -> Iterator[np.ndarray]:
+    def _silero(self, text: str, speed: float) -> Iterator[bytes]:
         assert self.silero is not None
         # Per sentence: apply_tts has an input length limit, and it keeps the first
         # chunk of a long run short.
-        for sent in re.split(r"(?<=[.!?…])\s+|\n+", ru_numbers(text)):
+        for sent in SENTENCE.split(ru_numbers(text)):
             if not re.search(r"\w", sent):
                 continue
             ssml = f'<speak><prosody rate="{round(speed * 100)}%">{escape(sent.strip())}</prosody></speak>'
             audio = self.silero.apply_tts(
                 ssml_text=ssml,
                 speaker=self.speaker,
-                sample_rate=SAMPLE_RATE,
+                sample_rate=self.rate,
                 put_accent=True,
                 put_yo=True,
             )
-            yield audio.cpu().numpy().astype(np.float32)
+            yield audio.cpu().numpy().astype(np.float32).tobytes()
 
 
-def parse_voice(spec: list[str]) -> torch.Tensor:
+def parse_voice(spec: list[str]) -> "torch.Tensor":
     total, mix = 0.0, None
     for item in spec:
         path, weight = item.rsplit(":", 1)
@@ -247,12 +258,120 @@ def parse_voice(spec: list[str]) -> torch.Tensor:
     return mix / total
 
 
-def speak(job: Job, engines: Engines, pw_cat: str) -> None:
-    chunks: queue.Queue[np.ndarray | BaseException | None] = queue.Queue(maxsize=4)
+class Voxin:
+    """Cerence Vocalizer voices through libvoxin's ECI API; s16 at the voices' rate."""
+
+    fmt, width = "s16", 2
+    # (ECI speed unit, rate relative to unit 20, the voices' natural default). Measured on
+    # Zoe and Katya, which follow the same curve; Zoe stops getting faster past ~140.
+    SPEED_CURVE = [(0, 0.5), (10, 0.75), (20, 1.0), (50, 1.75), (80, 2.47), (100, 2.97), (120, 3.49), (140, 3.82)]
+    ECI_INPUT_TYPE, ECI_SPEED, ECI_WAVEFORM, ECI_PROCESSED = 1, 6, 0, 1
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        import ctypes as C
+
+        self.C = C
+        lib = self.lib = C.CDLL(args.libvoxin)
+
+        class Vox(C.Structure):
+            _fields_ = [
+                ("id", C.c_uint32), ("name", C.c_char * 128), ("lang", C.c_char * 128),
+                ("variant", C.c_char * 128), ("rate", C.c_uint32), ("size", C.c_uint32),
+                ("charset", C.c_char * 128), ("gender", C.c_int), ("age", C.c_int),
+                ("multilang", C.c_char * 128), ("quality", C.c_char * 128), ("tts_id", C.c_uint32),
+            ]
+
+        self.callback_t = C.CFUNCTYPE(C.c_int, C.c_void_p, C.c_int, C.c_long, C.c_void_p)
+        lib.voxGetVoices.argtypes = [C.POINTER(Vox), C.POINTER(C.c_uint)]
+        lib.eciNewEx.argtypes, lib.eciNewEx.restype = [C.c_int], C.c_void_p
+        lib.eciSetParam.argtypes = [C.c_void_p, C.c_int, C.c_int]
+        lib.eciSetVoiceParam.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
+        lib.eciRegisterCallback.argtypes = [C.c_void_p, self.callback_t, C.c_void_p]
+        lib.eciSetOutputBuffer.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_short)]
+        for f in ("eciSynthesize", "eciSynchronize", "eciClearInput"):
+            getattr(lib, f).argtypes = [C.c_void_p]
+        lib.eciAddText.argtypes = [C.c_void_p, C.c_char_p]
+
+        n = C.c_uint(0)
+        lib.voxGetVoices(None, C.byref(n))
+        found = (Vox * n.value)()
+        lib.voxGetVoices(found, C.byref(n))
+        by_name = {v.name.decode().lower(): v for v in found}
+
+        def pick(name: str):
+            if (v := by_name.get(name.lower())) is None:
+                sys.exit(f"tts: no voxin voice {name!r}; installed: {', '.join(v.name.decode() for v in found)}")
+            return v
+
+        chosen = {"en": pick(args.voxin_en)}
+        if args.voxin_ru:
+            chosen["ru"] = pick(args.voxin_ru)
+        if len({v.rate for v in chosen.values()}) != 1:
+            sys.exit("tts: the voxin voices must share a sample rate")
+        self.rate = chosen["en"].rate
+        self.expand = args.expand_dates
+        self.voices = {lang: self._open(v) for lang, v in chosen.items()}
+        print(f"tts: voxin {', '.join(f'{k}={v.name.decode()}' for k, v in chosen.items())}", file=sys.stderr)
+
+    def _open(self, vox) -> dict:
+        C, lib = self.C, self.lib
+        h = lib.eciNewEx(vox.id)
+        if not h:
+            sys.exit(f"tts: voxin could not open {vox.name.decode()}")
+        # Plain text: ECI's backquote annotations would otherwise act on pasted text.
+        lib.eciSetParam(h, self.ECI_INPUT_TYPE, 0)
+        buf = (C.c_short * 8192)()
+        out: list[bytes] = []
+
+        def cb(_h, msg, n, _data):
+            if msg == self.ECI_WAVEFORM:
+                out.append(C.string_at(buf, n * 2))
+            return self.ECI_PROCESSED
+
+        cbf = self.callback_t(cb)  # kept in the dict: ctypes must not free it
+        lib.eciRegisterCallback(h, cbf, None)
+        lib.eciSetOutputBuffer(h, len(buf), buf)
+        return {"h": h, "buf": buf, "out": out, "cb": cbf, "speed": None}
+
+    def units(self, speed: float) -> int:
+        pts = self.SPEED_CURVE
+        if speed <= pts[0][1]:
+            return pts[0][0]
+        for (u0, r0), (u1, r1) in zip(pts, pts[1:]):
+            if speed <= r1:
+                return round(u0 + (u1 - u0) * (speed - r0) / (r1 - r0))
+        return pts[-1][0]
+
+    def render(self, text: str, speed: float) -> Iterator[bytes]:
+        units = self.units(speed)
+        for lang, seg in segments(text):
+            v = self.voices.get(lang, self.voices["en"])
+            if self.expand:
+                seg = expand_dates(seg, lang)
+            if v["speed"] != units:
+                self.lib.eciSetVoiceParam(v["h"], 0, self.ECI_SPEED, units)
+                v["speed"] = units
+            # Per sentence, so playback starts after one sentence's render, not the run's.
+            for sent in SENTENCE.split(seg):
+                if not re.search(r"\w", sent):
+                    continue
+                v["out"].clear()
+                if not self.lib.eciAddText(v["h"], sent.strip().encode()):
+                    self.lib.eciClearInput(v["h"])
+                    raise RuntimeError("voxin rejected the text")
+                self.lib.eciSynthesize(v["h"])
+                self.lib.eciSynchronize(v["h"])
+                yield b"".join(v["out"])
+
+
+def speak(job: Job, engine: "Kokoro | Voxin", pw_cat: str) -> None:
+    chunks: queue.Queue[bytes | BaseException | None] = queue.Queue(maxsize=4)
+    # One write is ~0.1 s, so a cancel takes effect within roughly the pipe buffer.
+    block = engine.rate // 10 * engine.width
 
     # Synthesis runs ahead of playback so the next sentence is ready before the current
     # one drains; otherwise every chunk boundary is a gap the length of its render time.
-    def put(item: np.ndarray | BaseException | None) -> bool:
+    def put(item: bytes | BaseException | None) -> bool:
         # A cancelled job's consumer is gone; a blocking put would strand this thread.
         while not job.hup.is_set():
             try:
@@ -264,7 +383,7 @@ def speak(job: Job, engines: Engines, pw_cat: str) -> None:
 
     def synth() -> None:
         try:
-            for audio in engines.render(job.text, job.speed):
+            for audio in engine.render(job.text, job.speed):
                 if not put(audio):
                     return
             put(None)
@@ -283,8 +402,8 @@ def speak(job: Job, engines: Engines, pw_cat: str) -> None:
                 # chunk renders.
                 player = subprocess.Popen(
                     [
-                        pw_cat, "--playback", "--raw", "--format", "f32",
-                        "--rate", str(SAMPLE_RATE), "--channels", "1",
+                        pw_cat, "--playback", "--raw", "--format", engine.fmt,
+                        "--rate", str(engine.rate), "--channels", "1",
                         "--media-role", "Accessibility",
                         "-P", "{ media.name = tts application.name = tts }",
                         "-",
@@ -292,10 +411,10 @@ def speak(job: Job, engines: Engines, pw_cat: str) -> None:
                     stdin=subprocess.PIPE,
                 )
             assert player.stdin is not None
-            for i in range(0, len(item), BLOCK):
+            for i in range(0, len(item), block):
                 if job.hung_up():
                     return
-                player.stdin.write(item[i : i + BLOCK].tobytes())
+                player.stdin.write(item[i : i + block])
         if player is not None:
             assert player.stdin is not None
             player.stdin.close()
@@ -343,23 +462,30 @@ def read_job(conn: socket.socket, default_speed: float) -> Job | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", required=True)
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--voice", action="append", required=True, metavar="PATH:WEIGHT")
+    ap.add_argument("--engine", choices=["kokoro", "voxin"], required=True)
     ap.add_argument("--speed", type=float, required=True)
     ap.add_argument("--pw-cat", required=True)
-    ap.add_argument("--silero-model", help="omit to send Cyrillic to Kokoro as well")
-    ap.add_argument("--silero-speaker", default="xenia")
+    ap.add_argument("--expand-dates", action=argparse.BooleanOptionalAction, default=True)
+    k = ap.add_argument_group("kokoro")
+    k.add_argument("--config")
+    k.add_argument("--model")
+    k.add_argument("--voice", action="append", metavar="PATH:WEIGHT")
+    k.add_argument("--silero-model", help="omit to send Cyrillic to Kokoro as well")
+    k.add_argument("--silero-speaker", default="xenia")
+    v = ap.add_argument_group("voxin")
+    v.add_argument("--libvoxin")
+    v.add_argument("--voxin-en", help="voice name for Latin runs, e.g. Zoe-Ml")
+    v.add_argument("--voxin-ru", help="voice name for Cyrillic runs; omit to use the English voice")
     args = ap.parse_args()
+    need = ["config", "model", "voice"] if args.engine == "kokoro" else ["libvoxin", "voxin_en"]
+    if missing := [f"--{n.replace('_', '-')}" for n in need if not getattr(args, n)]:
+        ap.error(f"--engine {args.engine} needs {' '.join(missing)}")
 
     if int(os.environ.get("LISTEN_FDS", "0")) != 1:
         sys.exit("tts: expected exactly one socket from systemd")
     server = socket.socket(fileno=SD_LISTEN_FDS_START)
 
-    # CUDA where torch was built with it and a GPU is present.
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"tts: running on {device}", file=sys.stderr)
-    engines = Engines(args, device)
+    engine = Kokoro(args) if args.engine == "kokoro" else Voxin(args)
 
     jobs: queue.Queue[Job] = queue.Queue()
 
@@ -370,7 +496,7 @@ def main() -> None:
                 job.conn.close()
                 continue
             try:
-                speak(job, engines, args.pw_cat)
+                speak(job, engine, args.pw_cat)
             except Exception as e:  # noqa: BLE001 -- one bad request must not kill the daemon
                 print(f"tts: {e!r}", file=sys.stderr)
                 job.reply(f"error: {e}\n")

@@ -1045,7 +1045,8 @@
         "sops-nix": "sops-nix",
         "sops-secrets": "sops-secrets",
         "stylix": "stylix",
-        "treefmt-nix": "treefmt-nix_2"
+        "treefmt-nix": "treefmt-nix_2",
+        "voxin-voices": "voxin-voices"
       }
     },
     "sops-nix": {
@@ -1251,6 +1252,29 @@
         "owner": "numtide",
         "repo": "treefmt-nix",
         "type": "github"
+      }
+    },
+    "voxin-voices": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798327789,
+        "narHash": "sha256-pZyDDcaquV63D63WhG+tWupoZkdvTu6xOb1s/tMy5MA=",
+        "ref": "refs/heads/main",
+        "rev": "2365fdee3ebf23e2c4e953f66851aefea09e2ff1",
+        "revCount": 5,
+        "type": "git",
+        "url": "ssh://git@github.com/igor-semyonov/voxin-voices.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "ssh://git@github.com/igor-semyonov/voxin-voices.git"
       }
     },
     "wrappers": {
