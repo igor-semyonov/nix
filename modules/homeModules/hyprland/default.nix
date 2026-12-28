@@ -15,6 +15,14 @@
     # hyprlang-style keys.
     stylix.targets.hyprland.enable = false;
 
+    # Which-key overlay; config.lua starts the daemon, as a systemd unit would also
+    # start under Plasma.
+    programs.eww = {
+      enable = true;
+      yuckConfig = builtins.readFile ./eww/eww.yuck;
+      scssConfig = builtins.readFile ./eww/eww.scss;
+    };
+
     xdg.configFile = {
       "hypr/shaders/invert.frag".source = ./invert.frag;
 

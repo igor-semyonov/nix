@@ -1,6 +1,6 @@
 # `nix run .#hyprland-<host> [-- <dir>]`: the host's Hyprland and plugins in a
-# window of the current session. <dir> holds config.lua (default: this flake's
-# copy); pass the working tree to get Hyprland's reload-on-save.
+# window of the current session. <dir> holds config.lua and eww/ (default: this
+# flake's copy); pass the working tree to get Hyprland's reload-on-save.
 {
   self,
   lib,
@@ -55,7 +55,8 @@
           LUA
 
           unset HYPRLAND_INSTANCE_SIGNATURE
-          IGIX_HYPR_NESTED=1 ${hyprland}/bin/Hyprland --config "$tmp/hyprland.lua"
+          export PATH=${pkgs.eww}/bin:$PATH
+          IGIX_HYPR_NESTED=1 IGIX_EWW_DIR=$dir/eww ${hyprland}/bin/Hyprland --config "$tmp/hyprland.lua"
         '';
       });
     };
