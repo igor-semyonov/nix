@@ -56,6 +56,10 @@
 
           unset HYPRLAND_INSTANCE_SIGNATURE
           export PATH=${pkgs.eww}/bin:$PATH
+          # Hyprland's nest detection misses this case, so it would export its
+          # DISPLAY/WAYLAND_DISPLAY into the systemd/D-Bus activation env and
+          # break every D-Bus-activated app in the host session.
+          export HYPRLAND_NO_SD_VARS=1
           IGIX_HYPR_NESTED=1 IGIX_EWW_DIR=$dir/eww ${hyprland}/bin/Hyprland --config "$tmp/hyprland.lua"
         '';
       });

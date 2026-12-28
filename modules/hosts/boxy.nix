@@ -139,6 +139,17 @@
     })
 
     uxplay
+    krdp
+    {
+      igix.krdp = {
+        enable = true;
+        exclusiveMode = true;
+      };
+      igix.kde = {
+        loginManager = "plasma-login-manager";
+        loginThemeUser = "igor";
+      };
+    }
     u2f
     {igix.u2f.enable = true;}
 

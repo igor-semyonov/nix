@@ -46,7 +46,23 @@
             authfile = "/etc/${cfg.authfile}";
           };
         };
-        services.sddm.u2fAuth = false;
+        # The display managers' auth is `substack login` with default rules off,
+        # so their own u2fAuth is ignored. Point that substack at a password-only
+        # copy of login instead: a key touch would skip kwallet-pam's unlock.
+        services = let
+          viaPassword = lib.mkForce "login-password";
+        in {
+          login-password = {
+            u2fAuth = false;
+            inherit (config.security.pam.services.login) kwallet;
+          };
+          sddm = lib.mkIf config.services.displayManager.sddm.enable {
+            rules.auth.login.modulePath = viaPassword;
+          };
+          plasmalogin = lib.mkIf config.services.displayManager.plasma-login-manager.enable {
+            rules.auth.login.modulePath = viaPassword;
+          };
+        };
       };
       environment.etc.${cfg.authfile}.text =
         lib.strings.join "\n"
